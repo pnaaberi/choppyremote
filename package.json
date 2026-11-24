@@ -2,6 +2,7 @@
   "name": "choppyremote",
   "version": "0.12.1",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "ChoppyRemote: browser remote desktop for ChoppyMini and ChoppyPC over Tailscale (x11vnc or krfb + noVNC + a small WebSocket gateway)",
   "scripts": {

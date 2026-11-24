@@ -8,6 +8,7 @@
   name, any peer that is not loopback and any request relayed by a proxy, and it cannot be combined
   with the Tailscale allowlists. `check.sh` and `uninstall.sh` work without Tailscale installed.
   Existing installations are unchanged: Tailscale access remains the default.
+- License: MIT (`LICENSE`). The krfb patch stays GPL-2.0-or-later, as krfb is.
 - `AGENTS.md`: instructions for an agent setting ChoppyRemote up for a new person, with or without
   Tailscale.
 

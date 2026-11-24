@@ -95,6 +95,11 @@ allowing another device, deploying and rolling back are in [Operations](docs/ope
 
 More detail, with the reasons, is in the [User guide](docs/user-guide.md#limits).
 
+## License
+
+MIT, see [LICENSE](LICENSE). One exception: `deploy/choppypc/krfb-choppypc.patch` modifies krfb and is
+offered under krfb's license, GPL-2.0-or-later.
+
 ## Third-party software
 
 noVNC (MPL-2.0) and ws (MIT) are bundled. x11vnc (GPL-2.0-or-later), krfb (GPL-2.0-or-later) and socat
