@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ChoppyRemote">
+  <title>ChoppyRemote</title>
+  <!-- Edges sit on the 4-unit grid so the mark stays sharp at 16 px. -->
+  <rect width="64" height="64" rx="12" fill="#191b1f"/>
+  <rect x="14" y="14" width="36" height="28" rx="3" fill="none" stroke="#8fb5f3" stroke-width="4"/>
+  <rect x="28" y="44" width="8" height="4" fill="#8fb5f3"/>
+  <rect x="20" y="48" width="24" height="4" rx="1" fill="#8fb5f3"/>
+  <path d="M24 20v16l4-4 3 6 4-2-3-6h6z" fill="#eceef1"/>
+</svg>

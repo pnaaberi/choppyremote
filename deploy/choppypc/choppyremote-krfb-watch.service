@@ -1,0 +1,8 @@
+[Unit]
+Description=ChoppyRemote: restart krfb if its screen stream is gone
+Documentation=file://%h/services/web/choppyremote/docs/choppypc.md
+
+[Service]
+Type=oneshot
+ExecStart=%h/services/web/choppyremote/krfb-watch.sh
+NoNewPrivileges=true

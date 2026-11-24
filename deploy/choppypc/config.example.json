@@ -1,0 +1,15 @@
+{
+  "listen": { "host": "127.0.0.1", "port": 3590 },
+  "publicOrigin": "https://HOST.TAILNET.ts.net:3590",
+  "vncSocket": "/run/user/1000/choppyremote/vnc.sock",
+  "allowedLogins": ["owner@example.com"],
+  "allowedNodes": ["laptop", "phone"],
+  "machine": {
+    "name": "ChoppyPC",
+    "sshHost": "choppypc-1",
+    "gatewayUnit": "choppyremote-gateway",
+    "vncUnit": "app-org.kde.krfb@choppyremote"
+  },
+  "engine": "krfb",
+  "launcher": false
+}

@@ -1,0 +1,116 @@
+#!/bin/sh
+# Opens ChoppyRemote in a window of its own, without browser tabs,
+# toolbars or menus.
+#
+#   choppyremote             app window in Firefox (dedicated profile)
+#   choppyremote --chromium  app window in Chromium (--app mode)
+#   choppyremote --browser   ordinary browser window, with tabs and menus
+#
+# It is also the handler for choppyremote: links, which the page uses for
+# "Open in separate window". Whatever such a link contains is ignored: the
+# only address ever opened is the one in ~/.config/choppyremote/url,
+# written by launcher/install.sh.
+set -eu
+
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/choppyremote"
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/choppyremote"
+url=$(cat "$config_dir/url" 2>/dev/null) || { echo "Missing $config_dir/url; run launcher/install.sh" >&2; exit 1; }
+
+mode=firefox
+for argument in "$@"; do
+    case "$argument" in
+        --chromium|--app) mode=chromium ;;
+        --browser) mode=browser ;;
+        --firefox) mode=firefox ;;
+        choppyremote:*) ;;  # opened from a link; the content is not used
+        *) echo "Unknown option: $argument" >&2; exit 2 ;;
+    esac
+done
+
+# Tell the user which layer is down before opening a page that cannot load.
+if ! curl -fsS --max-time 5 -o /dev/null "$url/healthz" 2>/dev/null; then
+    if ! tailscale status >/dev/null 2>&1; then
+        reason="Tailscale is not connected on this computer. Connect it and try again."
+    else
+        host=${url#https://}
+        host=${host%%[.:/]*}
+        reason="$host did not answer over Tailscale. It may be off or asleep, or its remote gateway is not running."
+    fi
+    notify-send --app-name="ChoppyRemote" --icon=choppyremote "Can't reach the computer" "$reason" 2>/dev/null || true
+    echo "$reason" >&2
+    exit 1
+fi
+
+# "#app" tells the page it already runs in its own window.
+app_url="$url/#app"
+
+find_program() {
+    for candidate in "$@"; do
+        if [ -x "$candidate" ]; then echo "$candidate"; return 0; fi
+        if command -v "$candidate" >/dev/null 2>&1; then command -v "$candidate"; return 0; fi
+    done
+    return 1
+}
+
+open_chromium() {
+    chromium=$(find_program chromium chromium-browser google-chrome-stable) || return 1
+    exec "$chromium" --app="$app_url" --class=choppyremote
+}
+
+# KDE's taskbar names a window after its program's file name before it looks
+# at the window's app id, and Firefox's own menu entry claims "firefox". So the
+# app window runs Firefox's small start-up program from a private copy named
+# choppyremote, next to links to the rest of the installed Firefox. KDE
+# then shows this launcher's name and icon. The copy is rebuilt whenever the
+# installed Firefox changes. Prints the program to run, or fails.
+firefox_copy() {
+    install_dir=/usr/lib/firefox
+    [ -x "$install_dir/firefox" ] && [ -f "$install_dir/libxul.so" ] || return 1
+    copy_dir="$data_dir/firefox-app"
+    stamp=$( { ls -1 "$install_dir"; cat "$install_dir/platform.ini"; cksum < "$install_dir/firefox"; } 2>/dev/null )
+    if [ -x "$copy_dir/choppyremote" ] && [ "$(cat "$copy_dir/.stamp" 2>/dev/null)" = "$stamp" ]; then
+        echo "$copy_dir/choppyremote"
+        return 0
+    fi
+    # Build next to the old copy and swap, so a running window keeps working.
+    rm -rf "$copy_dir.new" "$copy_dir.old"
+    mkdir -p "$copy_dir.new" || return 1
+    for entry in "$install_dir"/*; do
+        case "${entry##*/}" in
+            firefox|firefox-bin) ;;
+            *) ln -s "$entry" "$copy_dir.new/${entry##*/}" ;;
+        esac
+    done
+    cp "$install_dir/firefox" "$copy_dir.new/choppyremote" || return 1
+    printf '%s' "$stamp" > "$copy_dir.new/.stamp"
+    [ -d "$copy_dir" ] && mv "$copy_dir" "$copy_dir.old"
+    mv "$copy_dir.new" "$copy_dir" || return 1
+    rm -rf "$copy_dir.old"
+    echo "$copy_dir/choppyremote"
+}
+
+open_firefox() {
+    # The real Firefox, not a wrapper earlier in PATH: the app window uses its
+    # own profile and must not go through anything tied to the main one.
+    firefox=$(firefox_copy) || firefox=$(find_program /usr/bin/firefox /usr/lib/firefox/firefox firefox) || return 1
+    [ -f "$data_dir/firefox-profile-template/user.js" ] || return 1
+    profile="$data_dir/firefox-profile"
+    mkdir -p "$profile/chrome"
+    cp "$data_dir/firefox-profile-template/user.js" "$profile/user.js"
+    cp "$data_dir/firefox-profile-template/chrome/userChrome.css" "$profile/chrome/userChrome.css"
+    # --name sets the window's application id, so the desktop shows this
+    # launcher's name and icon. A second start opens a second window in the
+    # same Firefox instance.
+    exec "$firefox" --profile "$profile" --name choppyremote --class choppyremote --new-window "$app_url"
+}
+
+case "$mode" in
+    firefox) open_firefox || open_chromium || mode=browser ;;
+    chromium) open_chromium || open_firefox || mode=browser ;;
+esac
+
+# Ordinary browser window, or the last resort when no app window is possible.
+if command -v firefox >/dev/null 2>&1; then
+    exec firefox --new-window "$url/"
+fi
+exec xdg-open "$url/"

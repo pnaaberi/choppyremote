@@ -1,0 +1,12 @@
+/* ChoppyRemote app window: show the page and nothing else.
+   The tab strip, address bar, bookmarks bar and menu bar all live in the
+   navigator toolbox; collapsing it removes them together. */
+#navigator-toolbox {
+  visibility: collapse !important;
+}
+
+#sidebar-box,
+#sidebar-splitter,
+#sidebar-main {
+  display: none !important;
+}

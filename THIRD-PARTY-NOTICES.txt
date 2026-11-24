@@ -1,0 +1,22 @@
+ChoppyRemote includes the following third-party software.
+
+noVNC 1.7.0 (browser VNC client), bundled unmodified into the frontend script
+  Copyright (C) The noVNC authors
+  License: Mozilla Public License 2.0 - https://www.mozilla.org/MPL/2.0/
+  Source: https://github.com/novnc/noVNC/tree/v1.7.0
+  noVNC itself includes pako (MIT License, (C) Vitaly Puzrin and Andrey Tupitsin).
+
+ws 8.22.2 (WebSocket library), bundled into the gateway
+  Copyright (c) Einar Otto Stangvik and contributors
+  License: MIT - https://github.com/websockets/ws/blob/master/LICENSE
+
+The remote-desktop server is x11vnc from the operating system's package
+repository (GPL-2.0-or-later). It runs as a separate program and is not part
+of this software.
+
+ChoppyRemote on ChoppyPC runs krfb (KDE Desktop Sharing, GPL-2.0-or-later) and socat
+(GPL-2.0) as separate programs. krfb is rebuilt locally from KDE's source at
+the version Arch Linux installs, with deploy/choppypc/krfb-choppypc.patch
+applied; that patch is a modification of krfb and is offered under krfb's
+license, GPL-2.0-or-later. Source: https://invent.kde.org/network/krfb
+krfb uses LibVNCServer (GPL-2.0-or-later) from the operating system.

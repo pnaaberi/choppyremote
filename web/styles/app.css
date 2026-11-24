@@ -1,0 +1,928 @@
+@import "./tokens.css";
+
+/* ---------- Base ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  /* No rubber-band scrolling or pull-to-refresh on phones. */
+  overscroll-behavior: none;
+}
+
+body {
+  overflow: hidden;
+  /* No double-tap zoom on phones; pinch over the desktop is the page's own. */
+  touch-action: manipulation;
+  background: var(--color-backdrop);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-ui);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-normal);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--space-1);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.icon {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-fill {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* ---------- Shell ---------- */
+
+.app {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--color-backdrop);
+}
+
+/* ---------- Toolbar ---------- */
+
+.toolbar {
+  position: relative;
+  z-index: var(--layer-toolbar);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  min-height: var(--size-toolbar);
+  padding: var(--space-3) var(--space-5);
+  background: var(--color-surface);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+/* The accent line under the toolbar says: typing now goes to ChoppyMini. */
+.app[data-keyboard="captured"] .toolbar {
+  box-shadow: inset 0 calc(-1 * var(--focus-width)) 0 var(--color-accent);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--color-text);
+}
+
+.brand-name {
+  margin: 0;
+  font-size: var(--text-ui);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.brand-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.brand-button:disabled {
+  cursor: default;
+}
+
+.brand-button:not(:disabled):hover,
+.brand-button[aria-expanded="true"] {
+  background: var(--color-control-hover);
+}
+
+.brand-chevron {
+  color: var(--color-text-muted);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-left: var(--space-5);
+  border-left: var(--border-width) solid var(--color-border);
+}
+
+.status-dot {
+  flex: none;
+  width: var(--size-dot);
+  height: var(--size-dot);
+  border: var(--border-width) solid var(--color-idle);
+  border-radius: var(--radius-full);
+}
+
+.app[data-tone="busy"] .status-dot {
+  border-color: var(--color-busy);
+  background: var(--color-busy);
+}
+
+.app[data-tone="ok"] .status-dot {
+  border-color: var(--color-ok);
+  background: var(--color-ok);
+}
+
+.app[data-tone="danger"] .status-dot {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+}
+
+.status-text {
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.status-meta {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  padding: 0 var(--space-3);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+/* Takes the free space between the status and the controls. */
+.focus-hint {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-hint[hidden] {
+  display: block !important;
+  visibility: hidden;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ---------- Controls ---------- */
+
+.button,
+.icon-button,
+.segment,
+.key {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: var(--size-control);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+/* A link that opens another computer looks like any other button. */
+a.button {
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.button {
+  padding: 0 var(--space-5);
+  border-color: var(--color-border-strong);
+  background: var(--color-control);
+  font-weight: var(--weight-medium);
+}
+
+.icon-button {
+  width: var(--size-control);
+  color: var(--color-text-muted);
+}
+
+.button:hover,
+.key:hover {
+  background: var(--color-control-hover);
+}
+
+.icon-button:hover,
+.icon-button[aria-expanded="true"] {
+  background: var(--color-control-hover);
+  color: var(--color-text);
+}
+
+.button:active,
+.icon-button:active,
+.key:active {
+  background: var(--color-control-pressed);
+}
+
+.button-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: var(--weight-semibold);
+}
+
+.button-primary:hover,
+.button-primary:active {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
+}
+
+.button:disabled,
+.icon-button:disabled,
+.segment:disabled,
+.key:disabled {
+  border-color: var(--color-border);
+  background: transparent;
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.button-mark {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  width: var(--size-mark);
+  height: var(--size-mark);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+
+.segmented {
+  display: inline-flex;
+  margin-right: var(--space-2);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+.segment {
+  height: calc(var(--size-control) - 2 * var(--border-width));
+  min-width: calc(var(--size-control) + var(--space-4));
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: calc(var(--radius-md) - var(--border-width));
+  color: var(--color-text-muted);
+  font-weight: var(--weight-medium);
+}
+
+.segment:hover {
+  color: var(--color-text);
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--color-accent-tint);
+  color: var(--color-accent-hover);
+  font-weight: var(--weight-semibold);
+  /* A line under the active mode, so the state is not colour alone. */
+  box-shadow: inset 0 calc(-1 * var(--focus-width)) 0 var(--color-accent);
+}
+
+/* ---------- Tooltips ---------- */
+
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: var(--layer-tooltip);
+  top: calc(100% + var(--space-4));
+  left: 50%;
+  translate: -50% 0;
+  padding: var(--space-2) var(--space-4);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    visibility 0s linear var(--duration-fast);
+}
+
+[data-tip-align="end"]::after {
+  right: 0;
+  left: auto;
+  translate: none;
+}
+
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: var(--delay-tooltip);
+}
+
+[data-tip]:focus-visible::after {
+  transition-delay: 0s;
+}
+
+[data-tip][aria-expanded="true"]::after {
+  display: none;
+}
+
+/* ---------- Viewer ---------- */
+
+.viewer {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-backdrop);
+}
+
+/* Invisible, but focusable, so a phone opens its keyboard for it. */
+.touch-keyboard-input {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: var(--text-input-no-zoom);
+  resize: none;
+  caret-color: transparent;
+}
+
+#btn-touch-keyboard[aria-pressed="true"] {
+  background: var(--color-control-hover);
+  color: var(--color-text);
+}
+
+.screen-frame {
+  position: absolute;
+  inset: 0;
+  /* Panned from code in 2× mode (view.js); no scrollbars to take space. */
+  overflow: hidden;
+  /* Touches over the desktop belong to it: the browser must not scroll or
+     zoom the page, and Safari must not show its text magnifier or menu on a
+     long press, which is a drag here. */
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* --zoom-factor times the frame (set by view.js): noVNC fits the desktop into
+   this, which is that many times Fit. It starts one margin in, and the empty
+   box below ends one margin past it, so panning can show every edge and
+   corner of the desktop with room around it. */
+.app[data-display-mode="zoom"] .screen {
+  top: var(--size-zoom-margin);
+  left: var(--size-zoom-margin);
+  width: calc(var(--zoom-factor, 2) * 100%);
+  height: calc(var(--zoom-factor, 2) * 100%);
+}
+
+.app[data-display-mode="zoom"] .screen-frame::after {
+  position: absolute;
+  top: calc(var(--zoom-factor, 2) * 100% + 2 * var(--size-zoom-margin) - 1px);
+  left: calc(var(--zoom-factor, 2) * 100% + 2 * var(--size-zoom-margin) - 1px);
+  width: 1px;
+  height: 1px;
+  content: "";
+}
+
+/* noVNC creates this element and gives it an inline background and scrolling. */
+.screen > div {
+  background: var(--color-backdrop) !important;
+  scrollbar-color: var(--color-border-strong) var(--color-backdrop);
+}
+
+/* 1:1 gets the same empty margin around the desktop as zoom, so panning
+   (view.js) shows every edge and corner with room around it. */
+.app[data-display-mode="actual"] .screen > div {
+  box-sizing: border-box;
+  padding: var(--size-zoom-margin);
+}
+
+/* ---------- State panel ---------- */
+
+.panel {
+  position: absolute;
+  z-index: var(--layer-panel);
+  inset: 0;
+  width: min(var(--width-panel), 100% - 2 * var(--space-6));
+  height: fit-content;
+  max-height: calc(100% - 2 * var(--space-6));
+  margin: auto;
+  padding: var(--space-7);
+  overflow: auto;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.app[data-state="connected"] .panel {
+  display: none;
+}
+
+.panel-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.panel-body p {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+}
+
+.panel-body .lead {
+  color: var(--color-text);
+}
+
+.panel-body .layer {
+  padding-left: var(--space-5);
+  border-left: var(--focus-width) solid var(--color-danger);
+  color: var(--color-text);
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+}
+
+.command code {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-field);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
+.panel-form {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+}
+
+/* ---------- Fields ---------- */
+
+.field-label {
+  font-size: var(--text-ui);
+  font-weight: var(--weight-medium);
+}
+
+.field-help,
+.field-error {
+  margin: 0;
+  font-size: var(--text-meta);
+}
+
+.field-help {
+  color: var(--color-text-muted);
+}
+
+.field-help:empty {
+  display: none;
+}
+
+.field-error {
+  color: var(--color-danger);
+  font-weight: var(--weight-medium);
+}
+
+.input {
+  width: 100%;
+  height: var(--size-control);
+  padding: 0 var(--space-4);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-field);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.textarea {
+  display: block;
+  height: var(--height-textarea);
+  padding: var(--space-3) var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  resize: vertical;
+}
+
+.textarea::placeholder {
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+}
+
+/* ---------- Popovers ---------- */
+
+.scrim {
+  position: absolute;
+  z-index: var(--layer-scrim);
+  inset: 0;
+  background: var(--color-scrim);
+}
+
+.popover {
+  position: absolute;
+  z-index: var(--layer-popover);
+  width: min(var(--width-popover), 100% - 2 * var(--space-4));
+  max-height: calc(100% - 2 * var(--space-4));
+  padding: var(--space-5);
+  overflow: auto;
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-raised);
+}
+
+/* ---------- Computer chooser (panel and top menu) ---------- */
+
+.computer-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.computer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.computer[aria-current="true"] {
+  border-color: var(--color-border-strong);
+}
+
+.computer-dot {
+  flex: none;
+  width: var(--size-dot);
+  height: var(--size-dot);
+  border: var(--border-width) solid var(--color-idle);
+  border-radius: var(--radius-full);
+}
+
+.computer[data-tone="ok"] .computer-dot {
+  border-color: var(--color-ok);
+  background: var(--color-ok);
+}
+
+.computer[data-tone="busy"] .computer-dot {
+  border-color: var(--color-busy);
+  background: var(--color-busy);
+}
+
+.computer[data-tone="danger"] .computer-dot {
+  border-color: var(--color-danger);
+}
+
+.computer-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.computer-name {
+  font-weight: var(--weight-semibold);
+}
+
+.computer-note {
+  color: var(--color-text-muted);
+  font-size: var(--text-meta);
+}
+
+.computer .button {
+  flex: none;
+}
+
+.popover-wide {
+  width: min(var(--width-popover-wide), 100% - 2 * var(--space-4));
+}
+
+.popover-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.popover-title-spaced {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.popover-note {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-meta);
+}
+
+kbd {
+  padding: 0 var(--space-2);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-meta);
+}
+
+.group-title {
+  margin: var(--space-5) 0 var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.key-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--width-key), 1fr));
+  gap: var(--space-3);
+}
+
+.key {
+  padding: 0 var(--space-3);
+  border-color: var(--color-border-strong);
+  background: var(--color-control);
+  font-size: var(--text-meta);
+}
+
+.key[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-tint);
+  color: var(--color-accent-hover);
+  font-weight: var(--weight-semibold);
+  box-shadow: inset 0 calc(-1 * var(--focus-width)) 0 var(--color-accent);
+}
+
+.choice-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  cursor: pointer;
+}
+
+.choice input {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  margin: var(--space-1) 0 0;
+  accent-color: var(--color-accent);
+}
+
+.choice-text {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.choice-label {
+  font-weight: var(--weight-medium);
+}
+
+.choice-help {
+  color: var(--color-text-muted);
+  font-size: var(--text-meta);
+}
+
+.details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  font-size: var(--text-meta);
+}
+
+.details dt {
+  color: var(--color-text-muted);
+}
+
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Notice ---------- */
+
+.notice {
+  position: absolute;
+  z-index: var(--layer-notice);
+  bottom: var(--space-6);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  width: max-content;
+  max-width: min(var(--width-notice), 100% - 2 * var(--space-6));
+  padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-raised);
+}
+
+.notice-text {
+  margin: var(--space-1) 0;
+}
+
+.notice-text a {
+  color: var(--color-accent-hover);
+}
+
+/* ---------- Fullscreen ---------- */
+
+/* The toolbar leaves the layout so the desktop gets the whole screen, and
+   slides back over it when asked for. The viewer size does not change. */
+.app.is-fullscreen {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.app.is-fullscreen .toolbar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  translate: 0 -100%;
+  visibility: hidden;
+  transition:
+    translate var(--duration-reveal) var(--ease-standard),
+    visibility 0s linear var(--duration-reveal);
+}
+
+.app.is-fullscreen.toolbar-shown .toolbar {
+  translate: 0 0;
+  visibility: visible;
+  transition-delay: 0s;
+  box-shadow: var(--shadow-raised);
+}
+
+.toolbar-reveal {
+  position: absolute;
+  z-index: var(--layer-toolbar);
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--size-reveal-strip);
+}
+
+/* ---------- Narrow windows ---------- */
+
+@media (max-width: 52rem) {
+  /* The name stays when it is the computer menu. */
+  .brand-name:has(.brand-button:disabled) {
+    display: none;
+  }
+}
+
+@media (max-width: 40rem) {
+  /* Two fixed rows: what is connected and the way out, then the tools. */
+  .toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand status connect"
+      "view view tools";
+  }
+
+  .brand {
+    grid-area: brand;
+  }
+
+  .status {
+    grid-area: status;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .toolbar-connect {
+    grid-area: connect;
+  }
+
+  .toolbar-group-view {
+    grid-area: view;
+  }
+
+  .toolbar-group-tools {
+    grid-area: tools;
+    justify-self: end;
+  }
+
+  /* The same guidance is in the Special keys popover. */
+  .focus-hint,
+  .focus-hint[hidden] {
+    display: none !important;
+  }
+}

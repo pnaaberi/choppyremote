@@ -1,0 +1,37 @@
+[Unit]
+# The name is deliberate. KDE's portal takes the application id from the
+# systemd unit name (app-<id>@<instance>.service). It must say org.kde.krfb
+# for the screen-sharing permission to be recognised and remembered.
+# This is a concrete unit, not a template: a template app-org.kde.krfb@.service
+# would also capture the units Plasma creates when Desktop Sharing is started
+# from the menu.
+Description=ChoppyRemote: krfb on the Wayland desktop, private unix socket only
+Documentation=file://%h/services/web/choppyremote/docs/choppypc.md
+PartOf=graphical-session.target
+After=graphical-session.target plasma-xdg-desktop-portal-kde.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=choppyremote
+RuntimeDirectoryMode=0700
+# krfb's own settings for this instance: unattended access with the password
+# set by deploy/choppypc/set-password.sh, no KWallet, no DNS-SD announcement,
+# PipeWire capture. A Desktop Sharing started from the menu keeps using
+# ~/.config/krfbrc, where unattended access stays off.
+Environment=XDG_CONFIG_HOME=%h/.local/share/choppyremote/krfb/config
+Environment=XDG_STATE_HOME=%h/.local/share/choppyremote/krfb/state
+ExecStart=%h/services/web/choppyremote/run-krfb.sh
+Restart=always
+RestartSec=10
+UMask=0077
+# The hard guarantee: no network interface except a private loopback.
+PrivateNetwork=yes
+PrivateUsers=yes
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=%h/.local/share/choppyremote/krfb
+MemoryMax=512M
+
+[Install]
+WantedBy=graphical-session.target

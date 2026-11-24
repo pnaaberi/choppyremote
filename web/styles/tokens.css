@@ -1,0 +1,131 @@
+/*
+ * Design tokens for ChoppyRemote. This is the only file that defines
+ * raw colours, sizes, durations and layers. Components in app.css use the
+ * semantic roles below, never the palette steps or literal values.
+ *
+ * One dark theme by design: the page frames a remote screen, and a neutral
+ * dark surround keeps that screen the brightest thing in the window.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Palette steps: neutral ramp and four hues. */
+  --gray-0: #0a0b0d;
+  --gray-1: #121316;
+  --gray-2: #191b1f;
+  --gray-3: #212429;
+  --gray-4: #2c3036;
+  --gray-5: #3b4048;
+  --gray-6: #6f7682;
+  --gray-7: #9ea5b0;
+  --gray-8: #c8cdd5;
+  --gray-9: #eceef1;
+  --blue-4: #8fb5f3;
+  --blue-5: #77a4ee;
+  --blue-9: #0c1626;
+  --green-5: #5cc08c;
+  --amber-5: #dfb054;
+  --red-5: #f07d80;
+
+  /* Surfaces */
+  --color-backdrop: var(--gray-0); /* behind the remote screen */
+  --color-surface: var(--gray-2); /* toolbar, state panel */
+  --color-surface-raised: var(--gray-3); /* popovers, notices */
+  --color-field: var(--gray-1); /* text inputs */
+  --color-control: var(--gray-3);
+  --color-control-hover: var(--gray-4);
+  --color-control-pressed: var(--gray-5);
+  --color-scrim: rgb(10 11 13 / 0.35);
+
+  /* Lines */
+  --color-border: var(--gray-4);
+  --color-border-strong: var(--gray-5);
+
+  /* Text */
+  --color-text: var(--gray-9);
+  --color-text-muted: var(--gray-7);
+  --color-text-disabled: var(--gray-6);
+
+  /* Accent and state */
+  --color-accent: var(--blue-5);
+  --color-accent-hover: var(--blue-4);
+  --color-on-accent: var(--blue-9);
+  --color-accent-tint: rgb(119 164 238 / 0.16);
+  --color-focus: var(--blue-4);
+  --color-ok: var(--green-5);
+  --color-busy: var(--amber-5);
+  --color-danger: var(--red-5);
+  --color-idle: var(--gray-6);
+
+  /* Typography */
+  --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --text-ui: 0.875rem; /* controls, body copy */
+  --text-meta: 0.8125rem; /* secondary read-outs and help */
+  --text-title: 0.9375rem; /* panel and popover titles */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --leading-tight: 1.25;
+  --leading-normal: 1.45;
+  --tracking-caps: 0.04em;
+
+  /* Spacing scale */
+  --space-1: 0.125rem;
+  --space-2: 0.25rem;
+  --space-3: 0.375rem;
+  --space-4: 0.5rem;
+  --space-5: 0.75rem;
+  --space-6: 1rem;
+  --space-7: 1.5rem;
+
+  /* Sizes */
+  --size-control: 1.75rem;
+  --size-toolbar: 2.5rem;
+  --size-icon: 1rem;
+  --size-dot: 0.5rem;
+  --size-mark: 0.375rem;
+  --size-reveal-strip: 0.25rem;
+  --size-zoom-margin: 2rem; /* empty border around the desktop in 2× zoom */
+  --text-input-no-zoom: 1rem; /* iPhone Safari zooms the page into text fields smaller than 16px */
+  --width-panel: 27rem;
+  --width-popover: 17rem;
+  --width-popover-wide: 23rem;
+  --width-key: 5.25rem;
+  --width-notice: 34rem;
+  --height-textarea: 4.5rem;
+
+  /* Shape */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-full: 999px;
+  --border-width: 1px;
+  --focus-width: 2px;
+  --icon-stroke: 1.4;
+
+  /* Elevation */
+  --shadow-raised: 0 0.5rem 1.5rem rgb(0 0 0 / 0.5);
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --duration-reveal: 160ms;
+  --delay-tooltip: 450ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Layers, lowest to highest */
+  --layer-panel: 1;
+  --layer-toolbar: 2;
+  --layer-scrim: 3;
+  --layer-popover: 4;
+  --layer-notice: 5;
+  --layer-tooltip: 6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-reveal: 0ms;
+  }
+}

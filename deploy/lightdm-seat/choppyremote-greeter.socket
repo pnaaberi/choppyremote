@@ -1,0 +1,11 @@
+[Unit]
+Description=Private ChoppyRemote connection to the LightDM greeter
+PartOf=lightdm.service
+
+[Socket]
+ListenStream=/run/choppyremote-seat/greeter.sock
+SocketUser=choppymini
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+MaxConnections=12

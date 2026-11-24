@@ -1,0 +1,11 @@
+[Unit]
+Description=ChoppyRemote: check krfb's screen stream every minute
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=graphical-session.target

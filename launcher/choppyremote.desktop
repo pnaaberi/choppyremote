@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=ChoppyRemote
+Comment=Control your computers' desktops over Tailscale
+Exec=choppyremote %u
+Icon=choppyremote
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=remote;desktop;vnc;
+StartupNotify=true
+StartupWMClass=choppyremote
+MimeType=x-scheme-handler/choppyremote;
+Actions=chromium;browser;
+
+[Desktop Action chromium]
+Name=Open in a Chromium app window
+Exec=choppyremote --chromium
+
+[Desktop Action browser]
+Name=Open in an ordinary browser window
+Exec=choppyremote --browser

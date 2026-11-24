@@ -1,0 +1,9 @@
+{
+  "listen": { "host": "127.0.0.1", "port": 3590 },
+  "publicOrigin": "https://HOST.TAILNET.ts.net:3590",
+  "vncSocket": "/run/user/1000/choppyremote/vnc.sock",
+  "allowedLogins": ["owner@example.com"],
+  "allowedNodes": ["workstation"],
+  "maxSessions": 3,
+  "connectRate": { "max": 20, "windowSeconds": 60 }
+}

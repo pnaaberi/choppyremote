@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#191b1f">
+  <title>ChoppyRemote</title>
+  <meta name="cmr-settings" content="">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <!-- Shared icon shapes. Buttons reference them with <use>. -->
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-brand" viewBox="0 0 16 16">
+      <rect x="1.75" y="2.75" width="12.5" height="8.5" rx="1.5"/>
+      <path d="M5.5 13.75h5M8 11.25v2.5"/>
+      <path d="M6.6 5.2v3.9l1.15-1 .85 1.7.8-.4-.85-1.65h1.5z" class="icon-fill"/>
+    </symbol>
+    <symbol id="i-fit" viewBox="0 0 16 16">
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/>
+      <path d="M5 6.25 3.9 8 5 9.75M11 6.25 12.1 8 11 9.75M4.2 8h7.6"/>
+    </symbol>
+    <symbol id="i-fullscreen" viewBox="0 0 16 16">
+      <path d="M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10"/>
+    </symbol>
+    <symbol id="i-fullscreen-exit" viewBox="0 0 16 16">
+      <path d="M6 2.75V6H2.75M13.25 6H10V2.75M10 13.25V10h3.25M2.75 10H6v3.25"/>
+    </symbol>
+    <symbol id="i-window" viewBox="0 0 16 16">
+      <path d="M8 2.75H3.75a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V8"/>
+      <path d="M10 2.75h3.25V6M13 3 8 8"/>
+    </symbol>
+    <symbol id="i-cursor" viewBox="0 0 16 16">
+      <path d="M4 2.5v10l2.6-2.4 1.7 3.9 1.8-.8-1.7-3.8h3.6z"/>
+    </symbol>
+    <symbol id="i-type" viewBox="0 0 16 16">
+      <rect x="1.25" y="2.25" width="13.5" height="8" rx="1.5"/>
+      <path d="M4 5h.01M6.65 5h.01M9.35 5h.01M12 5h.01M5.5 7.75h5"/>
+      <path d="m5.75 12.5 2.25 1.75 2.25-1.75"/>
+    </symbol>
+    <symbol id="i-keyboard" viewBox="0 0 16 16">
+      <rect x="1.25" y="3.75" width="13.5" height="8.5" rx="1.5"/>
+      <path d="M4 6.5h.01M6.65 6.5h.01M9.35 6.5h.01M12 6.5h.01M4 9.5h.01M12 9.5h.01M6.25 9.5h3.5"/>
+    </symbol>
+    <symbol id="i-clipboard" viewBox="0 0 16 16">
+      <rect x="3.25" y="2.75" width="9.5" height="11" rx="1.5"/>
+      <path d="M6 2.75V2a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v.75M5.75 7h4.5M5.75 10h3"/>
+    </symbol>
+    <symbol id="i-settings" viewBox="0 0 16 16">
+      <path d="M2 4.75h6.5M11.5 4.75H14M2 11.25h2.5M7.5 11.25H14"/>
+      <circle cx="10" cy="4.75" r="1.5"/>
+      <circle cx="6" cy="11.25" r="1.5"/>
+    </symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 16 16">
+      <path d="m4.5 6.25 3.5 3.5 3.5-3.5"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 16 16">
+      <path d="m4 4 8 8M12 4l-8 8"/>
+    </symbol>
+  </svg>
+
+  <div class="app" id="app" data-state="idle">
+    <header class="toolbar" id="toolbar" role="toolbar" aria-label="Remote desktop controls">
+      <div class="brand">
+        <svg class="icon" aria-hidden="true"><use href="#i-brand"/></svg>
+        <!-- With more than one computer configured the name opens the chooser;
+             otherwise it stays disabled and reads as a plain title. -->
+        <h1 class="brand-name"><button type="button" class="brand-button" id="btn-computers" aria-haspopup="dialog" aria-expanded="false" disabled>{{machine}}<svg class="icon brand-chevron" aria-hidden="true" hidden><use href="#i-chevron-down"/></svg></button></h1>
+      </div>
+
+      <div class="status" id="status" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span class="status-text" id="status-text">Disconnected</span>
+        <span class="status-meta" id="status-meta" hidden></span>
+        <span class="badge" id="badge-view-only" hidden>View only</span>
+      </div>
+
+      <p class="focus-hint" id="focus-hint" hidden></p>
+
+      <div class="toolbar-group toolbar-group-view" role="group" aria-label="Scaling">
+        <div class="segmented">
+          <button type="button" class="segment" id="btn-fit" aria-pressed="true">Fit</button>
+          <button type="button" class="segment" id="btn-actual" aria-pressed="false">1:1</button>
+          <button type="button" class="segment" id="btn-zoom" aria-pressed="false">2×</button>
+        </div>
+        <button type="button" class="icon-button" id="btn-fullscreen" aria-label="Enter fullscreen" data-tip="Fullscreen">
+          <svg class="icon" aria-hidden="true"><use href="#i-fullscreen" id="fullscreen-icon"/></svg>
+        </button>
+        <button type="button" class="icon-button" id="btn-window" aria-label="Open in separate window" data-tip="Open in separate window">
+          <svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>
+        </button>
+      </div>
+
+      <div class="toolbar-group toolbar-group-tools" role="group" aria-label="Tools">
+        <button type="button" class="icon-button" id="btn-touch-keyboard" aria-label="Keyboard" aria-pressed="false" data-tip="Keyboard" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-type"/></svg>
+        </button>
+        <button type="button" class="icon-button" id="btn-cursor" aria-label="Cursor" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-cursor" data-tip="Cursor">
+          <svg class="icon" aria-hidden="true"><use href="#i-cursor"/></svg>
+        </button>
+        <button type="button" class="icon-button" id="btn-keys" aria-label="Special keys" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-keys" data-tip="Special keys">
+          <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
+        </button>
+        <button type="button" class="icon-button" id="btn-clipboard" aria-label="Clipboard" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-clipboard" data-tip="Clipboard">
+          <svg class="icon" aria-hidden="true"><use href="#i-clipboard"/></svg>
+          <span class="button-mark" id="clipboard-mark" hidden></span>
+        </button>
+        <button type="button" class="icon-button" id="btn-settings" aria-label="Display and connection settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-settings" data-tip="Settings and details" data-tip-align="end">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
+        </button>
+      </div>
+
+      <button type="button" class="button toolbar-connect" id="btn-connect">Connect</button>
+    </header>
+
+    <main class="viewer" id="viewer">
+      <!-- In fullscreen the toolbar hides; touching this strip brings it back. -->
+      <div class="toolbar-reveal" id="toolbar-reveal" hidden></div>
+
+      <!-- Fit and 1:1 fill this frame; 2× makes the screen twice its size and
+           pans it under the pointer (view.js). -->
+      <!-- Focused by the Keyboard button so a phone shows its keyboard;
+           touchkeyboard.js sends what is typed. Never holds text. -->
+      <textarea class="touch-keyboard-input" id="touch-keyboard-input" aria-label="Type on the remote computer"
+        autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" rows="1"></textarea>
+      <div class="screen-frame" id="screen-frame">
+        <div class="screen" id="screen"></div>
+      </div>
+
+      <section class="panel" id="panel" aria-labelledby="panel-title">
+        <h2 class="panel-title" id="panel-title"></h2>
+        <div class="panel-body" id="panel-body"></div>
+        <form class="panel-form" id="password-form" hidden autocomplete="on">
+          <!-- A fixed user name lets a password manager file the entry. -->
+          <input class="visually-hidden" type="text" name="username" value="choppymini-remote" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+          <label class="field-label" for="password-input">Desktop password</label>
+          <input class="input" id="password-input" name="password" type="password" autocomplete="current-password" maxlength="64" required aria-describedby="password-help password-error">
+          <p class="field-error" id="password-error" hidden></p>
+          <p class="field-help" id="password-help">The VNC password set on {{machine}}. It is used for this window only and is never saved by this page.</p>
+        </form>
+        <div class="panel-actions" id="panel-actions"></div>
+      </section>
+
+      <div class="scrim" id="scrim" hidden></div>
+
+      <section class="popover" id="pop-cursor" role="dialog" aria-label="Cursor" hidden>
+        <h2 class="popover-title">Cursor</h2>
+        <fieldset class="choice-group">
+          <legend class="visually-hidden">Which cursor to show</legend>
+          <label class="choice">
+            <input type="radio" name="cursor-mode" value="host">
+            <span class="choice-text"><span class="choice-label">Host cursor</span>
+              <span class="choice-help">{{machine}}'s real cursor, drawn into the picture at its true position and shape. Follows a moment behind your hand.</span></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="cursor-mode" value="local">
+            <span class="choice-text"><span class="choice-label">Local cursor</span>
+              <span class="choice-help">A copy of its shape drawn here, where you point. Instant.</span></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="cursor-mode" value="both">
+            <span class="choice-text"><span class="choice-label">Both</span>
+              <span class="choice-help">The real cursor, plus a small dot where you point.</span></span>
+          </label>
+        </fieldset>
+      </section>
+
+      <section class="popover" id="pop-keys" role="dialog" aria-label="Special keys" hidden>
+        <h2 class="popover-title">Special keys</h2>
+        <p class="popover-note" id="keys-note">Sent to {{machine}}, not to this computer.</p>
+        <p class="popover-note">To take the keyboard back from the desktop, press and release <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd> together.</p>
+        <h3 class="group-title" id="hold-title">Hold</h3>
+        <div class="key-grid" role="group" aria-labelledby="hold-title" id="key-latches"></div>
+        <h3 class="group-title" id="send-title">Send</h3>
+        <div class="key-grid" role="group" aria-labelledby="send-title" id="key-combos"></div>
+      </section>
+
+      <section class="popover popover-wide" id="pop-clipboard" role="dialog" aria-label="Clipboard" hidden>
+        <h2 class="popover-title">Clipboard</h2>
+        <p class="popover-note">Nothing is copied in either direction until you press a button here.</p>
+
+        <h3 class="group-title">To {{machine}}</h3>
+        <label class="field-label" for="clip-out">Text to send</label>
+        <textarea class="input textarea" id="clip-out" rows="3" spellcheck="false"></textarea>
+        <div class="button-row">
+          <button type="button" class="button" id="clip-paste-local">Paste from this computer</button>
+          <button type="button" class="button" id="clip-send">Send to clipboard</button>
+          <button type="button" class="button" id="clip-type">Type as keystrokes</button>
+        </div>
+        <p class="field-help" id="clip-out-status" role="status"></p>
+
+        <h3 class="group-title">From {{machine}}</h3>
+        <label class="field-label" for="clip-in">Last text copied on {{machine}}</label>
+        <textarea class="input textarea" id="clip-in" rows="3" readonly spellcheck="false" placeholder="Nothing copied on {{machine}} during this connection yet."></textarea>
+        <div class="button-row">
+          <button type="button" class="button" id="clip-copy-local" disabled>Copy to this computer</button>
+        </div>
+        <p class="field-help" id="clip-in-status" role="status"></p>
+      </section>
+
+      <section class="popover" id="pop-computers" role="dialog" aria-label="Choose a computer" hidden>
+        <h2 class="popover-title">Computers</h2>
+        <ul class="computer-list" id="computer-list-menu"></ul>
+      </section>
+
+      <section class="popover popover-wide" id="pop-settings" role="dialog" aria-label="Display and connection settings" hidden>
+        <h2 class="popover-title">Display</h2>
+        <fieldset class="choice-group">
+          <legend class="visually-hidden">Display mode</legend>
+          <label class="choice">
+            <input type="radio" name="display-mode" value="fit">
+            <span class="choice-text"><span class="choice-label">Fit to window</span>
+              <span class="choice-help">Scale the desktop to this window, keeping its shape.</span></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="display-mode" value="actual">
+            <span class="choice-text"><span class="choice-label">Actual size (1:1)</span>
+              <span class="choice-help">No scaling. Scroll when the desktop is larger than the window.</span></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="display-mode" value="zoom">
+            <span class="choice-text"><span class="choice-label">Zoom 2×</span>
+              <span class="choice-help">Twice the Fit size. Move the pointer toward an edge to see that part of the desktop.</span></span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="display-mode" value="remote">
+            <span class="choice-text"><span class="choice-label">Resize remote desktop</span>
+              <span class="choice-help" id="remote-resize-help">Ask {{machine}} to change its own resolution to match this window. This changes the real desktop, including its monitor.</span></span>
+          </label>
+        </fieldset>
+
+        <label class="choice">
+          <input type="checkbox" id="opt-view-only">
+          <span class="choice-text"><span class="choice-label">View only</span>
+            <span class="choice-help">Watch without sending mouse or keyboard input.</span></span>
+        </label>
+        <label class="choice">
+          <input type="checkbox" id="opt-touchpad">
+          <span class="choice-text"><span class="choice-label">Touch works like a touchpad</span>
+            <span class="choice-help">Drag one finger to move the pointer, tap to click, two fingers to right-click or scroll, press and hold to drag. Off: the pointer goes where you touch.</span></span>
+        </label>
+        <label class="choice">
+          <input type="checkbox" id="opt-connect-on-open">
+          <span class="choice-text"><span class="choice-label">Connect when this page opens</span></span>
+        </label>
+
+        <h2 class="popover-title popover-title-spaced">Connection</h2>
+        <dl class="details" id="details"></dl>
+      </section>
+
+      <div class="notice" id="notice" role="status" aria-live="polite" hidden>
+        <p class="notice-text" id="notice-text"></p>
+        <button type="button" class="icon-button" id="notice-close" aria-label="Dismiss message">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

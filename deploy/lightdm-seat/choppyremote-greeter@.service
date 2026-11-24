@@ -1,0 +1,22 @@
+[Unit]
+Description=ChoppyRemote LightDM greeter connection
+BindsTo=choppyremote-greeter.socket
+After=choppyremote-greeter.socket
+PartOf=choppyremote-greeter.socket
+
+[Service]
+User=lightdm
+Group=lightdm
+LoadCredential=xauthority:/run/lightdm/root/:0
+ExecStart=/usr/bin/x11vnc -display :0 -auth %d/xauthority -inetd -q -norc -nolookup -rfbauth /run/choppyremote-seat/auth/password -rfbport 0 -rfbportv6 0 -no6 -noipv6 -shared -xkb -nosel -nocmds -noremote
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+UMask=0077

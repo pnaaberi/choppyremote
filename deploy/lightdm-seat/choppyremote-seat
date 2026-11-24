@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+seat=/run/choppyremote-seat
+desktop=/run/user/1000/choppyremote/vnc.sock
+socket=choppyremote-greeter.socket
+case "${DISPLAY:-}" in :0|:0.0) ;; *) exit 0 ;; esac
+
+desktop_route() {
+    ln -sfnT "$desktop" "$seat/vnc.sock"
+    systemctl stop "$socket"
+    runuser -u choppymini -- unlink "$seat/auth/password" 2>/dev/null || :
+}
+
+case "$1" in
+    greeter)
+        # Read the owner's VNC file as the owner. Never follow a user-controlled
+        # file or write to the owner's directory as root.
+        if timeout 5s runuser -u choppymini -- /bin/sh -ec '
+            dst=$(mktemp /run/choppyremote-seat/auth/password.XXXXXX)
+            trap '\''unlink "$dst" 2>/dev/null || :'\'' EXIT
+            head -c 9 "$HOME/.local/share/choppyremote/vnc.passwd" > "$dst"
+            test "$(wc -c < "$dst")" -eq 8
+            chmod 0640 "$dst"
+            mv -fT "$dst" /run/choppyremote-seat/auth/password
+        ' && systemctl start "$socket"; then
+            ln -sfnT "$seat/greeter.sock" "$seat/vnc.sock"
+        else
+            desktop_route
+            logger -t choppyremote-seat 'Remote greeter unavailable; local login remains available'
+        fi
+        ;;
+    desktop) desktop_route ;;
+    *) exit 2 ;;
+esac

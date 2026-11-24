@@ -1,0 +1,49 @@
+[Unit]
+Description=ChoppyRemote: x11vnc on the logged-in desktop (:0), private unix socket only
+Documentation=file://%h/services/web/choppyremote/README.md
+# Keep retrying without a limit: after a reboot the desktop session exists
+# only once someone has logged in at the machine.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=choppyremote
+RuntimeDirectoryMode=0700
+# -rfbport 0 -rfbportv6 0: no TCP listener, IPv4 or IPv6. "-rfbport 0" alone
+#   still opens [::]:5900 in x11vnc 0.9.16. Do not add -localhost: it also
+#   rejects clients of the unix socket.
+# -unixsock: the only way in, inside a directory only this user can enter.
+# -rfbauth: VNC password file (see deploy/set-password.sh).
+# -forever -shared: stay up between viewers; a new viewer never kicks the desktop.
+# -xkb: map key symbols through the real keyboard layout (Finnish AltGr keys).
+# -noprimary: send only explicit copies (CLIPBOARD), not every mouse selection.
+# -xrandr newfbsize: follow monitor resolution changes instead of garbling.
+# -wait 5 -defer 5 -allinput: poll the screen every 5 ms and handle all pending
+#   input before each poll. Measured with scripts/x11vnc-latency.py: about 27
+#   screen updates a second while dragging instead of about 21, for roughly
+#   3 more points of one core while a viewer is connected.
+ExecStart=/usr/bin/x11vnc -display :0 -auth %h/.Xauthority \
+    -rfbauth %h/.local/share/choppyremote/vnc.passwd \
+    -rfbport 0 -rfbportv6 0 -no6 -noipv6 \
+    -unixsock %t/choppyremote/vnc.sock \
+    -forever -shared -xkb -repeat -noprimary -xrandr newfbsize \
+    -wait 5 -defer 5 -allinput \
+    -norc -nolookup -quiet
+Restart=always
+RestartSec=15
+# x11vnc exits with status 2 when systemd stops it with SIGTERM. Count that
+# as a clean stop, so a normal stop does not leave the unit "failed". Any
+# other non-zero status still counts as a failure.
+SuccessExitStatus=2
+UMask=0077
+NoNewPrivileges=true
+# Hard guarantee behind the flags above: this process cannot create an
+# internet socket of any kind. The X server is reached over a unix socket.
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictSUIDSGID=true
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

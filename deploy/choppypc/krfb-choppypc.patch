@@ -1,0 +1,255 @@
+diff --git a/framebuffers/pipewire/pw_framebuffer.cpp b/framebuffers/pipewire/pw_framebuffer.cpp
+index a50aee5..804732f 100644
+--- a/framebuffers/pipewire/pw_framebuffer.cpp
++++ b/framebuffers/pipewire/pw_framebuffer.cpp
+@@ -105,6 +105,8 @@ private:
+     bool isValid = true;
+     std::unique_ptr<PipeWireSourceStream> stream;
+     std::optional<PipeWireCursor> cursor;
++    QImage lastCursorImage;
++    QPoint lastCursorHotspot;
+     DmaBufHandler m_dmabufHandler;
+ };
+ 
+@@ -234,6 +236,12 @@ void PWFrameBuffer::Private::handleDevicesSelected(quint32 code, const QVariantM
+     auto selectionOptions = QVariantMap{
+         {QStringLiteral("types"), QVariant::fromValue<uint>(1)}, // only MONITOR is supported
+         {QStringLiteral("multiple"), false},
++        // ChoppyRemote: send the cursor as metadata (shape and position
++        // next to the picture). krfb hands both to libvncserver, which draws
++        // the real cursor for viewers that want it drawn and sends its shape
++        // to viewers that draw it themselves. Without cursor_mode the portal
++        // leaves the cursor out entirely.
++        {QStringLiteral("cursor_mode"), QVariant::fromValue<uint>(4)},
+         {QStringLiteral("handle_token"), QStringLiteral("krfb%1").arg(QRandomGenerator::global()->generate())}};
+     auto selectorReply = dbusXdpScreenCastService->SelectSources(sessionPath, selectionOptions);
+     selectorReply.waitForFinished();
+@@ -343,11 +351,21 @@ void PWFrameBuffer::Private::handleRemoteDesktopStarted(quint32 code, const QVar
+     // save restore token
+     KConfigGroup stateConfig = KSharedConfig::openStateConfig()->group(QStringLiteral("XdgPortal"));
+     stateConfig.writeEntry(QStringLiteral("RestoreToken"), results[QStringLiteral("restore_token")].toString());
++    // ChoppyRemote: write it now. krfb is stopped by a signal, which skips the
++    // save at exit, so the permission was asked for again after every restart.
++    stateConfig.sync();
+ }
+ 
+ void PWFrameBuffer::Private::handleFrame(const PipeWireFrame &frame)
+ {
+     cursor = frame.cursor;
++    // ChoppyRemote: the portal sends the cursor's bitmap only in the frame
++    // where it changes. Keep it now: several frames can arrive between two
++    // updates, and the later ones carry no bitmap.
++    if (cursor && !cursor->texture.isNull()) {
++        lastCursorImage = cursor->texture;
++        lastCursorHotspot = cursor->hotspot;
++    }
+ 
+ #if KPIPEWIRE60
+     if (!frame.dmabuf && !frame.image) {
+@@ -519,6 +537,15 @@ bool PWFrameBuffer::isValid() const
+     return d->isValid;
+ }
+ 
++QImage PWFrameBuffer::cursorImage(QPoint *hotspot)
++{
++    // Kept by handleFrame, from the last frame that carried a bitmap.
++    if (hotspot) {
++        *hotspot = d->lastCursorHotspot;
++    }
++    return d->lastCursorImage;
++}
++
+ QPoint PWFrameBuffer::cursorPosition()
+ {
+     const auto cursor = d->cursor;
+diff --git a/framebuffers/pipewire/pw_framebuffer.h b/framebuffers/pipewire/pw_framebuffer.h
+index b2df2e4..2f3ab1a 100644
+--- a/framebuffers/pipewire/pw_framebuffer.h
++++ b/framebuffers/pipewire/pw_framebuffer.h
+@@ -43,6 +43,7 @@ public:
+     void startMonitor() override;
+     void stopMonitor() override;
+     QPoint cursorPosition() override;
++    QImage cursorImage(QPoint *hotspot) override;
+ 
+     QVariant customProperty(const QString &property) const override;
+ 
+diff --git a/krfb/framebuffer.cpp b/krfb/framebuffer.cpp
+index 3cc36b1..3f7609c 100644
+--- a/krfb/framebuffer.cpp
++++ b/krfb/framebuffer.cpp
+@@ -84,3 +84,11 @@ QPoint FrameBuffer::cursorPosition()
+     }
+     return cursorPos;
+ }
++
++QImage FrameBuffer::cursorImage(QPoint *hotspot)
++{
++    if (hotspot) {
++        *hotspot = QPoint();
++    }
++    return {};
++}
+diff --git a/krfb/framebuffer.h b/krfb/framebuffer.h
+index 453e805..2ecbb85 100644
+--- a/krfb/framebuffer.h
++++ b/krfb/framebuffer.h
+@@ -40,6 +40,8 @@ public:
+     virtual void startMonitor();
+     virtual void stopMonitor();
+     virtual QPoint cursorPosition();
++    // The cursor's bitmap (ARGB) and hotspot, if this framebuffer knows them.
++    virtual QImage cursorImage(QPoint *hotspot);
+ 
+     virtual void getServerFormat(rfbPixelFormat &format);
+ 
+diff --git a/krfb/rfbserver.cpp b/krfb/rfbserver.cpp
+index 01c7731..9c71640 100644
+--- a/krfb/rfbserver.cpp
++++ b/krfb/rfbserver.cpp
+@@ -204,7 +204,10 @@ void krfb_rfbSetCursorPosition(rfbScreenInfoPtr screen, rfbClientPtr client, int
+     rfbClientIteratorPtr iterator;
+     rfbClientPtr cl;
+ 
+-    if (x == screen->cursorX || y == screen->cursorY) {
++    // ChoppyRemote: only an unchanged position is no move. (Upstream
++    // returns when either coordinate is unchanged, so straight horizontal and
++    // vertical moves were dropped.)
++    if (x == screen->cursorX && y == screen->cursorY) {
+         return;
+     }
+ 
+@@ -229,8 +232,74 @@ void krfb_rfbSetCursorPosition(rfbScreenInfoPtr screen, rfbClientPtr client, int
+ void RfbServer::updateCursorPosition(const QPoint &position)
+ {
+     if (d->screen) {
+-        krfb_rfbSetCursorPosition(d->screen, nullptr, position.x(), position.y());
++        rfbScreenInfoPtr screen = d->screen;
++        const int oldX = screen->cursorX;
++        const int oldY = screen->cursorY;
++        krfb_rfbSetCursorPosition(screen, nullptr, position.x(), position.y());
++        // ChoppyRemote: viewers that have the cursor drawn into the
++        // picture need an update where it was and where it is now, also when
++        // nothing else on screen changed.
++        if (screen->cursor && (oldX != screen->cursorX || oldY != screen->cursorY)) {
++            const int w = screen->cursor->width;
++            const int h = screen->cursor->height;
++            const int hx = screen->cursor->xhot;
++            const int hy = screen->cursor->yhot;
++            rfbMarkRectAsModified(screen, oldX - hx, oldY - hy, oldX - hx + w, oldY - hy + h);
++            rfbMarkRectAsModified(screen, screen->cursorX - hx, screen->cursorY - hy, screen->cursorX - hx + w, screen->cursorY - hy + h);
++        }
++    }
++}
++
++// ChoppyRemote: the real cursor shape from the desktop, in the server's
++// pixel format, with a 1-bit mask and its alpha for blending.
++void RfbServer::updateCursorShape(const QImage &image, const QPoint &hotspot)
++{
++    if (!d->screen || image.isNull()) {
++        return;
++    }
++    const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
++    const int w = argb.width();
++    const int h = argb.height();
++    const int rowBytes = (w + 7) / 8;
++    const rfbPixelFormat &format = d->screen->serverFormat;
++
++    auto *cursor = static_cast<rfbCursorPtr>(calloc(1, sizeof(rfbCursor)));
++    cursor->width = w;
++    cursor->height = h;
++    cursor->xhot = qBound(0, hotspot.x(), w - 1);
++    cursor->yhot = qBound(0, hotspot.y(), h - 1);
++    cursor->foreRed = cursor->foreGreen = cursor->foreBlue = 0xffff;
++    cursor->backRed = cursor->backGreen = cursor->backBlue = 0;
++    cursor->source = static_cast<unsigned char *>(calloc(rowBytes * h, 1));
++    cursor->mask = static_cast<unsigned char *>(calloc(rowBytes * h, 1));
++    cursor->richSource = static_cast<unsigned char *>(calloc(static_cast<size_t>(w) * h, 4));
++    cursor->alphaSource = static_cast<unsigned char *>(calloc(static_cast<size_t>(w) * h, 1));
++    cursor->cleanup = 1;
++    cursor->cleanupSource = 1;
++    cursor->cleanupMask = 1;
++    cursor->cleanupRichSource = 1;
++
++    for (int y = 0; y < h; ++y) {
++        const auto *line = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
++        for (int x = 0; x < w; ++x) {
++            const QRgb pixel = line[x];
++            const int alpha = qAlpha(pixel);
++            const int bit = 0x80 >> (x % 8);
++            if (alpha >= 128) {
++                cursor->mask[y * rowBytes + x / 8] |= bit;
++            }
++            if (qGray(pixel) >= 128) {
++                cursor->source[y * rowBytes + x / 8] |= bit;
++            }
++            const uint32_t value = (uint32_t(qRed(pixel) * format.redMax / 255) << format.redShift)
++                | (uint32_t(qGreen(pixel) * format.greenMax / 255) << format.greenShift)
++                | (uint32_t(qBlue(pixel) * format.blueMax / 255) << format.blueShift);
++            memcpy(cursor->richSource + (static_cast<size_t>(y) * w + x) * 4, &value, 4);
++            cursor->alphaSource[static_cast<size_t>(y) * w + x] = static_cast<unsigned char>(alpha);
++        }
+     }
++    // Takes ownership and frees the previous cursor (cleanup flags above).
++    rfbSetCursor(d->screen, cursor);
+ }
+ 
+ void RfbServer::krfbSendServerCutText()
+diff --git a/krfb/rfbserver.h b/krfb/rfbserver.h
+index e1405f8..efc93ff 100644
+--- a/krfb/rfbserver.h
++++ b/krfb/rfbserver.h
+@@ -38,6 +38,7 @@ public Q_SLOTS:
+     void updateFrameBuffer(char *fb, int width, int height, int depth);
+     void updateScreen(const QList<QRect> &modifiedTiles);
+     void updateCursorPosition(const QPoint &position);
++    void updateCursorShape(const QImage &image, const QPoint &hotspot);
+ 
+ private Q_SLOTS:
+     void krfbSendServerCutText();
+diff --git a/krfb/rfbservermanager.cpp b/krfb/rfbservermanager.cpp
+index b3b6348..f2dce91 100644
+--- a/krfb/rfbservermanager.cpp
++++ b/krfb/rfbservermanager.cpp
+@@ -83,6 +83,9 @@ RfbServerManager *RfbServerManager::instance()
+ 
+ struct RfbServerManager::Private
+ {
++    // ChoppyRemote: the last cursor shape handed to the servers.
++    qint64 lastCursorKey = 0;
++    QPoint lastCursorHotspot;
+     QSharedPointer<FrameBuffer> fb;
+     rfbCursorPtr myCursor;
+     QByteArray desktopName;
+@@ -143,9 +146,20 @@ void RfbServerManager::updateScreens()
+ {
+     QList<QRect> rects = d->fb->modifiedTiles();
+     const QPoint currentCursorPos = d->fb->cursorPosition();
++    // ChoppyRemote: the desktop's real cursor shape, when it changes.
++    QPoint hotspot;
++    const QImage cursor = d->fb->cursorImage(&hotspot);
++    const bool cursorChanged = !cursor.isNull() && (cursor.cacheKey() != d->lastCursorKey || hotspot != d->lastCursorHotspot);
++    if (cursorChanged) {
++        d->lastCursorKey = cursor.cacheKey();
++        d->lastCursorHotspot = hotspot;
++    }
+ 
+     for (RfbServer *server : std::as_const(d->servers)) {
+         server->updateScreen(rects);
++        if (cursorChanged) {
++            server->updateCursorShape(cursor, hotspot);
++        }
+         server->updateCursorPosition(currentCursorPos);
+     }
+ 
+@@ -218,7 +232,9 @@ void RfbServerManager::addClient(RfbClient *cc)
+     if (d->clients.size() == 0) {
+         // qDebug() << "Starting framebuffer monitor";
+         d->fb->startMonitor();
+-        d->rfbUpdateTimer.start(50ms);
++        // ChoppyRemote: every 16 ms (about 60 a second) instead of 50, so
++        // the picture and the host cursor are not capped at 20 updates a second.
++        d->rfbUpdateTimer.start(16ms);
+     }
+     d->clients.insert(cc);
+ 

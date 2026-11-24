@@ -1,0 +1,10 @@
+node_modules/
+dist/
+test-results/
+.env
+*.log
+# Present only in the deployed copy on ChoppyMini
+/releases/
+/current
+/previous-release
+__pycache__/

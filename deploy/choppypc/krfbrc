@@ -1,0 +1,27 @@
+# krfb settings for ChoppyRemote on ChoppyPC only (installed once to
+# ~/.local/share/choppyremote/krfb/config/krfbrc). Desktop Sharing started
+# from the menu keeps its own ~/.config/krfbrc.
+#
+# publishService=false: no DNS-SD announcement on the LAN.
+# noWallet=true: the password lives in this file (mode 600), set by
+#   deploy/choppypc/set-password.sh, so no KWallet prompt appears at the PC.
+# allowUnattendedAccess=true: the unattended password is accepted without a
+#   confirmation dialog at the PC. Until a password is set, krfb makes up a
+#   random one that nobody knows, so nobody gets in.
+# preferredFrameBufferPlugin=pw: capture through PipeWire and KDE's portal.
+
+[MainWindow]
+startMinimized=true
+
+[TCP]
+useDefaultPort=true
+port=5900
+publishService=false
+
+[Security]
+noWallet=true
+allowDesktopControl=true
+allowUnattendedAccess=true
+
+[FrameBuffer]
+preferredFrameBufferPlugin=pw

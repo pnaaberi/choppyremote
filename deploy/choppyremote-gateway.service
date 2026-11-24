@@ -1,0 +1,26 @@
+[Unit]
+Description=ChoppyRemote: gateway (frontend and WebSocket bridge, loopback only)
+Documentation=file://%h/services/web/choppyremote/README.md
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/services/web/choppyremote/current
+ExecStart=/usr/bin/node --max-old-space-size=64 \
+    %h/services/web/choppyremote/current/gateway.mjs \
+    --config %h/.config/choppyremote/config.json
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+# AF_INET for the loopback listener; AF_UNIX for the VNC and tailscaled sockets.
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictSUIDSGID=true
+MemoryMax=192M
+
+[Install]
+WantedBy=default.target
