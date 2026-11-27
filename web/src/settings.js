@@ -20,6 +20,8 @@ const DEFAULTS = Object.freeze({
   // Every computer this page can open, this one included ({ name, origin,
   // node, self }). Empty or one entry: no chooser.
   computers: Object.freeze([]),
+  // Whether this gateway has a broadcast relay (Broadcast button).
+  broadcast: false,
 });
 
 function readSettings() {
@@ -33,6 +35,7 @@ function readSettings() {
       launcher: parsed.launcher ?? DEFAULTS.launcher,
       access: parsed.access === 'local' ? 'local' : 'tailscale',
       computers: Object.freeze(Array.isArray(parsed.computers) ? parsed.computers : []),
+      broadcast: parsed.broadcast === true,
     });
   } catch {
     return DEFAULTS;

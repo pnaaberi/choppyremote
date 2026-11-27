@@ -1,6 +1,8 @@
 // Builds everything that is deployed into dist/:
 //   dist/gateway.mjs   the gateway and its one dependency (ws) in a single file
 //   dist/public/       the frontend: index.html, hashed bundles, icons
+//   dist/stream.mjs    the broadcast relay (stream/), same single-file form
+//   dist/stream-public/ the public watch page the relay serves
 //   dist/VERSION       package version plus the Git revision it was built from
 //
 // Run on ChoppyPC. ChoppyMini only receives the finished files.
@@ -14,6 +16,7 @@ import { build } from 'esbuild';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
 const publicOut = join(dist, 'public');
+const streamPublicOut = join(dist, 'stream-public');
 
 function git(...args) {
   try {
@@ -37,6 +40,7 @@ function hashedOutput(result, extension) {
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(join(publicOut, 'assets'), { recursive: true });
+mkdirSync(join(streamPublicOut, 'assets'), { recursive: true });
 
 const browserTargets = ['firefox128', 'chrome120'];
 
@@ -69,19 +73,52 @@ writeFileSync(join(publicOut, 'index.html'), html);
 cpSync(join(root, 'web/public'), publicOut, { recursive: true });
 cpSync(join(root, 'THIRD-PARTY-NOTICES.txt'), join(publicOut, 'THIRD-PARTY-NOTICES.txt'));
 
-await build({
-  entryPoints: [join(root, 'gateway/main.mjs')],
-  outfile: join(dist, 'gateway.mjs'),
+// The watch page: its own bundle and styles, nothing shared with the app page.
+const viewerScript = await build({
+  entryPoints: { viewer: join(root, 'web/viewer/viewer.js') },
+  outdir: join(streamPublicOut, 'assets'),
+  entryNames: '[name]-[hash]',
   bundle: true,
-  platform: 'node',
   format: 'esm',
-  target: 'node22',
-  legalComments: 'eof',
-  // ws loads these optional native speed-ups only if they are installed.
-  external: ['bufferutil', 'utf-8-validate'],
-  // ws is CommonJS; give its require() calls a real require in the ESM bundle.
-  banner: { js: "import { createRequire as __createRequire } from 'node:module';\nconst require = __createRequire(import.meta.url);" },
+  minify: true,
+  target: [...browserTargets, 'safari16'],
+  metafile: true,
 });
+const viewerStyles = await build({
+  entryPoints: { viewer: join(root, 'web/viewer/viewer.css') },
+  outdir: join(streamPublicOut, 'assets'),
+  entryNames: '[name]-[hash]',
+  bundle: true,
+  minify: true,
+  target: [...browserTargets, 'safari16'],
+  metafile: true,
+});
+writeFileSync(
+  join(streamPublicOut, 'index.html'),
+  readFileSync(join(root, 'web/viewer/index.html'), 'utf8')
+    .replace('/assets/viewer.js', hashedOutput(viewerScript, '.js'))
+    .replace('/assets/viewer.css', hashedOutput(viewerStyles, '.css')),
+);
+cpSync(join(root, 'web/public/favicon.svg'), join(streamPublicOut, 'favicon.svg'));
+
+for (const [entry, outfile] of [
+  ['gateway/main.mjs', 'gateway.mjs'],
+  ['stream/main.mjs', 'stream.mjs'],
+]) {
+  await build({
+    entryPoints: [join(root, entry)],
+    outfile: join(dist, outfile),
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    legalComments: 'eof',
+    // ws loads these optional native speed-ups only if they are installed.
+    external: ['bufferutil', 'utf-8-validate'],
+    // ws is CommonJS; give its require() calls a real require in the ESM bundle.
+    banner: { js: "import { createRequire as __createRequire } from 'node:module';\nconst require = __createRequire(import.meta.url);" },
+  });
+}
 
 const builtVersion = version();
 writeFileSync(join(dist, 'VERSION'), `${builtVersion}\n`);

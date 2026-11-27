@@ -1,0 +1,421 @@
+// Broadcast: show a screen or window, and the microphone, to people outside
+// the tailnet through a watch link. They can only watch and listen.
+//
+// The browser captures the screen (getDisplayMedia) and the microphone, and
+// sends both straight to each viewer over WebRTC, send-only. The gateway's
+// /broadcast socket (owner identity checked) carries only the small
+// signalling messages to the broadcast relay, which hands them to viewers.
+// Nothing here touches the remote-desktop session.
+
+import { byId, el, writeClipboard } from './dom.js';
+
+const VIDEO_BITRATE = 8_000_000; // charts are mostly still; text stays sharp
+const VIDEO_FRAME_RATE = 30;
+
+const FUNNEL_TEXT = Object.freeze({
+  starting: 'Opening the public address…',
+  on: 'The link works from anywhere on the internet while you broadcast.',
+  stopping: 'Closing the public address…',
+  off: '',
+  unmanaged: '',
+});
+
+const CLOSE_TEXT = Object.freeze({
+  4409: 'The broadcast moved to another ChoppyRemote page.',
+  4503: 'The broadcast service is not running on this computer.',
+  1001: 'The broadcast service stopped.',
+});
+
+export function createBroadcast({ notice, onLiveChange }) {
+  const ui = {
+    button: byId('btn-broadcast'),
+    mark: byId('broadcast-mark'),
+    state: byId('bc-state'),
+    stateText: byId('bc-state-text'),
+    publicNote: byId('bc-public'),
+    start: byId('bc-start'),
+    change: byId('bc-change'),
+    stop: byId('bc-stop'),
+    mic: byId('bc-mic'),
+    micHelp: byId('bc-mic-help'),
+    level: byId('bc-level'),
+    levelBar: byId('bc-level-bar'),
+    link: byId('bc-link'),
+    copy: byId('bc-copy'),
+    newLink: byId('bc-new-link'),
+    open: byId('bc-open'),
+    viewers: byId('bc-viewers'),
+    viewersEmpty: byId('bc-viewers-empty'),
+  };
+
+  let socket = null;
+  let relay = null; // the relay's latest state message
+  let screen = null; // MediaStream from getDisplayMedia
+  let mic = null; // MediaStream from getUserMedia, while the microphone is on
+  let meter = null; // { context, frame }
+  let busy = false;
+  const peers = new Map(); // viewer id → { pc, chain, video, audio, state }
+
+  const live = () => relay?.live === true && screen !== null;
+
+  // ----- relay connection -----
+
+  function socketUrl() {
+    return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/broadcast`;
+  }
+
+  function send(message) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  }
+
+  function connect() {
+    if (socket && socket.readyState <= WebSocket.OPEN) {
+      return socket.readyState === WebSocket.OPEN ? Promise.resolve() : new Promise((resolve, reject) => {
+        socket.addEventListener('open', () => resolve(), { once: true });
+        socket.addEventListener('close', () => reject(new Error('closed')), { once: true });
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(socketUrl());
+      socket = ws;
+      let opened = false;
+      ws.addEventListener('open', () => {
+        opened = true;
+        resolve();
+      });
+      ws.addEventListener('message', (event) => {
+        let message;
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        handleRelay(message);
+      });
+      ws.addEventListener('close', (event) => {
+        if (socket !== ws) return;
+        socket = null;
+        const wasLive = live();
+        relay = null;
+        endMedia();
+        if (!opened) reject(new Error(CLOSE_TEXT[event.code] ?? 'The broadcast service did not answer.'));
+        else if (wasLive) notice.show(CLOSE_TEXT[event.code] ?? 'The broadcast ended: the connection to the broadcast service dropped.', { sticky: true });
+        render();
+      });
+    });
+  }
+
+  function handleRelay(message) {
+    switch (message.type) {
+      case 'state':
+        relay = message;
+        // Viewers the relay no longer lists are gone.
+        for (const id of peers.keys()) {
+          if (!message.viewers.some((viewer) => viewer.id === id)) closePeer(id);
+        }
+        render();
+        break;
+      case 'viewer-joined':
+        if (screen) addPeer(message.viewer);
+        break;
+      case 'viewer-left':
+        closePeer(message.viewer);
+        render();
+        break;
+      case 'answer':
+        queue(message.viewer, (peer) => peer.pc.setRemoteDescription({ type: 'answer', sdp: message.sdp }));
+        break;
+      case 'ice':
+        if (message.candidate) queue(message.viewer, (peer) => peer.pc.addIceCandidate(message.candidate));
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ----- one WebRTC connection per viewer -----
+
+  function queue(id, step) {
+    const peer = peers.get(id);
+    if (!peer) return;
+    peer.chain = peer.chain.then(() => step(peer)).catch(() => {});
+  }
+
+  function addPeer(id) {
+    if (peers.has(id)) return;
+    const pc = new RTCPeerConnection({ iceServers: relay?.iceServers ?? [] });
+    const outgoing = new MediaStream();
+    const [videoTrack] = screen.getVideoTracks();
+    const video = pc.addTransceiver(videoTrack, {
+      direction: 'sendonly',
+      streams: [outgoing],
+      sendEncodings: [{ maxBitrate: VIDEO_BITRATE, maxFramerate: VIDEO_FRAME_RATE }],
+    });
+    const micTrack = mic?.getAudioTracks()[0];
+    // The audio line exists from the start, so the microphone can be turned
+    // on and off later without renegotiating.
+    const audio = pc.addTransceiver(micTrack ?? 'audio', { direction: 'sendonly', streams: [outgoing] });
+    const peer = { pc, chain: Promise.resolve(), video, audio, state: 'connecting' };
+    peers.set(id, peer);
+
+    pc.addEventListener('icecandidate', (event) => {
+      send({ type: 'ice', viewer: id, candidate: event.candidate ? event.candidate.toJSON() : null });
+    });
+    pc.addEventListener('connectionstatechange', () => {
+      peer.state = pc.connectionState;
+      renderViewers();
+    });
+    queue(id, async () => {
+      await pc.setLocalDescription(await pc.createOffer());
+      send({ type: 'offer', viewer: id, sdp: pc.localDescription.sdp });
+    });
+  }
+
+  function closePeer(id) {
+    const peer = peers.get(id);
+    if (!peer) return;
+    peers.delete(id);
+    peer.pc.close();
+  }
+
+  // ----- media -----
+
+  async function captureScreen() {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: VIDEO_FRAME_RATE, max: VIDEO_FRAME_RATE } },
+      audio: false,
+    });
+    const [track] = stream.getVideoTracks();
+    // Favour sharp text and lines over smooth motion.
+    if ('contentHint' in track) track.contentHint = 'detail';
+    // The browser's own "Stop sharing" ends the broadcast.
+    track.addEventListener('ended', () => {
+      if (screen === stream) stopBroadcast();
+    });
+    return stream;
+  }
+
+  function trackLabel() {
+    const label = screen?.getVideoTracks()[0]?.label;
+    return label ? `Sharing: ${label}` : 'Sharing your screen';
+  }
+
+  async function setMicrophone(on) {
+    if (on && !mic) {
+      try {
+        mic = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+      } catch (error) {
+        mic = null;
+        ui.mic.checked = false;
+        ui.micHelp.textContent =
+          error?.name === 'NotAllowedError'
+            ? 'The browser did not allow the microphone. Allow it for this page and try again.'
+            : 'No microphone could be opened.';
+        return;
+      }
+      startMeter();
+    }
+    if (!on && mic) {
+      for (const track of mic.getTracks()) track.stop();
+      mic = null;
+      stopMeter();
+    }
+    const track = mic?.getAudioTracks()[0] ?? null;
+    for (const peer of peers.values()) peer.audio.sender.replaceTrack(track).catch(() => {});
+    render();
+  }
+
+  function startMeter() {
+    try {
+      const context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      context.createMediaStreamSource(mic).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      const draw = () => {
+        analyser.getFloatTimeDomainData(samples);
+        let peak = 0;
+        for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+        ui.levelBar.style.transform = `scaleX(${Math.min(1, peak * 1.6).toFixed(3)})`;
+        meter.frame = requestAnimationFrame(draw);
+      };
+      meter = { context, frame: 0 };
+      draw();
+    } catch {
+      meter = null;
+    }
+  }
+
+  function stopMeter() {
+    if (!meter) return;
+    cancelAnimationFrame(meter.frame);
+    meter.context.close().catch(() => {});
+    meter = null;
+  }
+
+  // Stops everything this page captured. The microphone checkbox keeps its
+  // place, so the next broadcast starts with the same choice.
+  function endMedia() {
+    for (const id of [...peers.keys()]) closePeer(id);
+    for (const track of screen?.getTracks() ?? []) track.stop();
+    screen = null;
+    for (const track of mic?.getTracks() ?? []) track.stop();
+    mic = null;
+    stopMeter();
+  }
+
+  // ----- owner actions -----
+
+  async function startBroadcast() {
+    if (busy) return;
+    busy = true;
+    render();
+    try {
+      // Ask for the screen first: browsers allow it only right after a click.
+      screen = await captureScreen();
+      await connect();
+      if (ui.mic.checked && !mic) await setMicrophone(true);
+      send({ type: 'start' });
+    } catch (error) {
+      endMedia();
+      if (error?.name !== 'NotAllowedError' && error?.name !== 'AbortError') {
+        notice.show(error?.message ?? 'The broadcast could not start.');
+      }
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  async function changeScreen() {
+    if (!live() || busy) return;
+    busy = true;
+    try {
+      const next = await captureScreen();
+      const previous = screen;
+      screen = next;
+      const [track] = next.getVideoTracks();
+      await Promise.all([...peers.values()].map((peer) => peer.video.sender.replaceTrack(track)));
+      for (const old of previous.getTracks()) old.stop();
+    } catch {
+      // Cancelled in the picker: keep sharing what was shared.
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  function stopBroadcast() {
+    send({ type: 'stop' });
+    endMedia();
+    if (relay) relay = { ...relay, live: false, viewers: [] };
+    render();
+  }
+
+  ui.start.addEventListener('click', startBroadcast);
+  ui.change.addEventListener('click', changeScreen);
+  ui.stop.addEventListener('click', stopBroadcast);
+  ui.mic.addEventListener('change', () => {
+    if (live()) setMicrophone(ui.mic.checked);
+    else render();
+  });
+  ui.copy.addEventListener('click', async () => {
+    const copied = await writeClipboard(ui.link.value);
+    if (!copied) ui.link.select();
+    ui.copy.textContent = copied ? 'Copied' : 'Select and copy';
+    setTimeout(() => {
+      ui.copy.textContent = 'Copy link';
+    }, 1500);
+  });
+  ui.newLink.addEventListener('click', () => send({ type: 'new-link' }));
+  ui.open.addEventListener('change', () => send({ type: 'admit', open: ui.open.checked }));
+
+  // ----- drawing -----
+
+  const PEER_TEXT = { new: 'Connecting…', connecting: 'Connecting…', connected: 'Watching', disconnected: 'Connection unstable', failed: 'Could not connect', closed: 'Left' };
+
+  function renderViewers() {
+    const list = relay?.viewers ?? [];
+    ui.viewers.replaceChildren(
+      ...list.map((viewer) => {
+        const state = peers.get(viewer.id)?.state ?? 'connecting';
+        const tone = state === 'connected' ? 'ok' : state === 'failed' ? 'danger' : 'busy';
+        const remove = el('button', { type: 'button', class: 'button', text: 'Remove' });
+        remove.addEventListener('click', () => send({ type: 'kick', viewer: viewer.id }));
+        const failedHelp = state === 'failed' ? ' Their network blocks a direct connection.' : '';
+        return el('li', { class: 'computer', 'data-tone': tone, 'data-viewer': viewer.id }, [
+          el('span', { class: 'computer-dot', 'aria-hidden': 'true' }),
+          el('span', { class: 'computer-text' }, [
+            el('span', { class: 'computer-name', text: viewer.name }),
+            el('span', { class: 'computer-note', text: `${PEER_TEXT[state] ?? state}${failedHelp}` }),
+          ]),
+          remove,
+        ]);
+      }),
+    );
+    ui.viewersEmpty.hidden = list.length > 0;
+    ui.viewersEmpty.textContent = live() ? 'Nobody yet. Send them the link.' : 'Nobody.';
+  }
+
+  function render() {
+    const isLive = live();
+    const funnel = relay?.funnel ?? { state: 'unmanaged', message: '' };
+    const count = relay?.viewers?.length ?? 0;
+
+    let tone = 'idle';
+    let text = 'Off';
+    if (busy && !isLive) {
+      tone = 'busy';
+      text = 'Starting…';
+    } else if (isLive && funnel.state === 'error') {
+      tone = 'danger';
+      text = 'Live, but the public address failed';
+    } else if (isLive) {
+      tone = funnel.state === 'starting' ? 'busy' : 'ok';
+      text = `Live · ${count} of ${relay.maxViewers} watching · ${mic ? 'microphone on' : 'microphone off'}`;
+    }
+    ui.state.dataset.tone = tone;
+    ui.stateText.textContent = text;
+    ui.publicNote.textContent = funnel.state === 'error' ? `Tailscale Funnel: ${funnel.message}` : isLive ? `${trackLabel()}. ${FUNNEL_TEXT[funnel.state] ?? ''}`.trim() : '';
+    ui.publicNote.hidden = ui.publicNote.textContent === '';
+
+    ui.start.hidden = isLive;
+    ui.start.disabled = busy;
+    ui.change.hidden = !isLive;
+    ui.stop.hidden = !isLive;
+
+    ui.mic.disabled = busy;
+    ui.micHelp.textContent = mic
+      ? 'Viewers hear you. Turn off to mute.'
+      : isLive
+        ? 'Off. Viewers hear nothing.'
+        : ui.mic.checked
+          ? 'Turns on when the broadcast starts.'
+          : 'Viewers hear you while this is on.';
+    ui.level.hidden = !mic;
+
+    ui.link.value = relay?.link ?? '';
+    ui.copy.disabled = !relay?.link;
+    ui.newLink.disabled = !relay;
+    ui.open.disabled = !isLive;
+    ui.open.checked = relay?.open ?? true;
+
+    ui.mark.hidden = !isLive;
+    ui.button.dataset.live = String(isLive);
+    ui.button.setAttribute('aria-label', isLive ? `Broadcast, live, ${count} watching` : 'Broadcast');
+    renderViewers();
+    onLiveChange?.(isLive);
+  }
+
+  // Closing the page ends the broadcast: the relay stops it when this socket goes.
+  window.addEventListener('pagehide', () => {
+    endMedia();
+    socket?.close(1000, 'page-closed');
+  });
+
+  render();
+  return { render, isLive: live };
+}

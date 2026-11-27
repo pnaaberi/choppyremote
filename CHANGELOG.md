@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Broadcast** (`docs/broadcast.md`): show a screen or window, and your microphone, to people outside
+  the tailnet through a read-only watch link that opens full screen in any browser. Started, stopped
+  and controlled from the new Broadcast button: change screen, microphone on/off with a level meter,
+  copy or replace the link, stop new viewers, remove viewers. A separate relay process
+  (`choppyremote-stream.service`, `scripts/install-broadcast.sh`) turns Tailscale Funnel on for port
+  10000 only while a broadcast runs; it has no path to the desktop. Media goes straight from the
+  owner's browser to each viewer over WebRTC.
+
 - **Tailscale is no longer required.** `scripts/install.sh --no-tailscale` installs with local access
   (`"access": "local"`): the gateway answers only at `http://localhost:3590`, on the computer itself or
   through an SSH tunnel (`ssh -N -L 3590:127.0.0.1:3590 you@the-computer`). It refuses any other host

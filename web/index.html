@@ -57,6 +57,10 @@
     <symbol id="i-chevron-down" viewBox="0 0 16 16">
       <path d="m4.5 6.25 3.5 3.5 3.5-3.5"/>
     </symbol>
+    <symbol id="i-broadcast" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="1.5" class="icon-fill"/>
+      <path d="M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 3.1a7 7 0 0 0 0 9.8M12.9 3.1a7 7 0 0 1 0 9.8"/>
+    </symbol>
     <symbol id="i-close" viewBox="0 0 16 16">
       <path d="m4 4 8 8M12 4l-8 8"/>
     </symbol>
@@ -107,6 +111,10 @@
         <button type="button" class="icon-button" id="btn-clipboard" aria-label="Clipboard" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-clipboard" data-tip="Clipboard">
           <svg class="icon" aria-hidden="true"><use href="#i-clipboard"/></svg>
           <span class="button-mark" id="clipboard-mark" hidden></span>
+        </button>
+        <button type="button" class="icon-button" id="btn-broadcast" aria-label="Broadcast" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-broadcast" data-tip="Broadcast" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-broadcast"/></svg>
+          <span class="button-mark button-mark-live" id="broadcast-mark" hidden></span>
         </button>
         <button type="button" class="icon-button" id="btn-settings" aria-label="Display and connection settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop-settings" data-tip="Settings and details" data-tip-align="end">
           <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
@@ -249,6 +257,47 @@
 
         <h2 class="popover-title popover-title-spaced">Connection</h2>
         <dl class="details" id="details"></dl>
+      </section>
+
+      <section class="popover popover-wide" id="pop-broadcast" role="dialog" aria-label="Broadcast" hidden>
+        <h2 class="popover-title">Broadcast</h2>
+        <p class="popover-note">Show a screen or window to people outside your tailnet. They see it and hear your microphone. They cannot control anything.</p>
+        <p class="broadcast-state" id="bc-state" data-tone="idle" role="status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="broadcast-state-text" id="bc-state-text">Off</span>
+        </p>
+        <p class="field-help" id="bc-public" hidden></p>
+        <div class="button-row">
+          <button type="button" class="button button-primary" id="bc-start">Start broadcast</button>
+          <button type="button" class="button" id="bc-change" hidden>Change screen</button>
+          <button type="button" class="button button-danger" id="bc-stop" hidden>Stop broadcast</button>
+        </div>
+
+        <label class="choice">
+          <input type="checkbox" id="bc-mic">
+          <span class="choice-text"><span class="choice-label">Microphone</span>
+            <span class="choice-help" id="bc-mic-help">Viewers hear you while this is on.</span></span>
+        </label>
+        <div class="level" id="bc-level" aria-hidden="true" hidden><span class="level-bar" id="bc-level-bar"></span></div>
+
+        <h3 class="group-title">Viewer link</h3>
+        <label class="visually-hidden" for="bc-link">Viewer link</label>
+        <input class="input" id="bc-link" readonly placeholder="Start the broadcast to get the link." spellcheck="false">
+        <div class="button-row">
+          <button type="button" class="button" id="bc-copy" disabled>Copy link</button>
+          <button type="button" class="button" id="bc-new-link" disabled>New link</button>
+        </div>
+        <p class="field-help">Anyone with this link can watch while you broadcast. New link ends the old one and removes everyone watching.</p>
+        <label class="choice">
+          <input type="checkbox" id="bc-open" checked disabled>
+          <span class="choice-text"><span class="choice-label">Let new viewers join</span>
+            <span class="choice-help">Off: people watching now stay, nobody else gets in.</span></span>
+        </label>
+
+        <h3 class="group-title" id="bc-viewers-title">Watching</h3>
+        <ul class="computer-list" id="bc-viewers" aria-labelledby="bc-viewers-title"></ul>
+        <p class="field-help" id="bc-viewers-empty">Nobody yet.</p>
+        <p class="field-help">Keep this page open. Closing it ends the broadcast.</p>
       </section>
 
       <div class="notice" id="notice" role="status" aria-live="polite" hidden>

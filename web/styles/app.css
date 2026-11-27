@@ -926,3 +926,63 @@ kbd {
     display: none !important;
   }
 }
+
+/* ---------- Broadcast ---------- */
+
+.button-danger {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.button-mark-live {
+  background: var(--color-live);
+}
+
+.icon-button[data-live="true"] {
+  color: var(--color-live);
+}
+
+.broadcast-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-4) 0;
+  font-weight: var(--weight-medium);
+}
+
+.broadcast-state[data-tone="ok"] .status-dot {
+  border-color: var(--color-live);
+  background: var(--color-live);
+}
+
+.broadcast-state[data-tone="busy"] .status-dot {
+  border-color: var(--color-busy);
+  background: var(--color-busy);
+}
+
+.broadcast-state[data-tone="danger"] .status-dot {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+}
+
+.level {
+  height: var(--size-mark);
+  margin: 0 0 var(--space-4);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-control);
+}
+
+.level-bar {
+  display: block;
+  height: 100%;
+  background: var(--color-ok);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+#bc-link {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+}

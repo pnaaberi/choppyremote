@@ -44,6 +44,7 @@ export function pageSettings(config) {
     launcher: config.launcher,
     access: config.access,
     computers: config.computers.map(({ name, origin, node }) => ({ name, origin, node, self: origin === config.publicOrigin })),
+    broadcast: config.broadcast !== null,
   };
 }
 
@@ -73,7 +74,10 @@ export function securityHeaders(publicOrigin, peerOrigins = []) {
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Cross-Origin-Resource-Policy': 'same-origin',
-    'Permissions-Policy': 'clipboard-read=(self), clipboard-write=(self), fullscreen=(self)',
+    // Screen capture and the microphone are for Broadcast (broadcast.js),
+    // which asks for them only when the owner starts it.
+    'Permissions-Policy':
+      'clipboard-read=(self), clipboard-write=(self), fullscreen=(self), display-capture=(self), microphone=(self), camera=()',
   };
 }
 
@@ -82,7 +86,8 @@ export function loadStaticFiles(publicDirectory, page) {
   for (const path of listFiles(publicDirectory)) {
     const urlPath = '/' + relative(publicDirectory, path).split('\\').join('/');
     let body = readFileSync(path);
-    if (urlPath === '/index.html') body = Buffer.from(personalizeIndex(body.toString('utf8'), page));
+    // page is null for the broadcast relay's watch page, which has no settings.
+    if (urlPath === '/index.html' && page) body = Buffer.from(personalizeIndex(body.toString('utf8'), page));
     files.set(urlPath, {
       body,
       type: CONTENT_TYPES[extname(path)] ?? 'application/octet-stream',

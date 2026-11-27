@@ -1,5 +1,6 @@
 // ChoppyRemote (any installation): wires the session, the screen view and the toolbar.
 
+import { createBroadcast } from './broadcast.js';
 import { createClipboard } from './clipboard.js';
 import { consumeConnectMarker, createComputers } from './computers.js';
 import { applyCursorChoice } from './cursor.js';
@@ -10,7 +11,7 @@ import { createPanel } from './panel.js';
 import { createPopovers } from './popovers.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { RemoteSession } from './session.js';
-import { LOCAL_ACCESS } from './settings.js';
+import { LOCAL_ACCESS, SETTINGS } from './settings.js';
 import { createTouchKeyboard } from './touchkeyboard.js';
 import { createTouchpad } from './touchpad.js';
 import { createView } from './view.js';
@@ -74,6 +75,13 @@ popovers.register('btn-cursor', 'pop-cursor');
 popovers.register('btn-keys', 'pop-keys');
 popovers.register('btn-clipboard', 'pop-clipboard');
 popovers.register('btn-settings', 'pop-settings');
+
+// Broadcast exists only where the gateway has a broadcast relay configured.
+if (SETTINGS.broadcast) {
+  byId('btn-broadcast').hidden = false;
+  createBroadcast({ notice });
+  popovers.register('btn-broadcast', 'pop-broadcast');
+}
 
 // ----- computers -----
 

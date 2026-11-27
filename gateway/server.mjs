@@ -8,10 +8,13 @@
 //      local access, a direct loopback connection (access.mjs).
 //   4. /ws additionally needs the exact page Origin, a free session slot
 //      and room in the connection rate limit.
+//   5. /broadcast (only with a broadcast configuration) needs the same
+//      identity and Origin as /ws and is bridged, message by message, to the
+//      broadcast relay's owner socket. It never touches the VNC socket.
 
 import http from 'node:http';
 import { hostname } from 'node:os';
-import { WebSocketServer } from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 
 import { createAccess, createRateLimiter } from './access.mjs';
 import { createLockout, RfbAuthWatcher } from './lockout.mjs';
@@ -24,6 +27,10 @@ const SERVICE_NAME = 'choppyremote';
 const PROBE_CACHE_MS = 2000;
 const KEEPALIVE_INTERVAL_MS = 25_000;
 const MAX_CLIENT_MESSAGE_BYTES = 1024 * 1024;
+const MAX_BROADCAST_MESSAGE_BYTES = 256 * 1024;
+const BROADCAST_CONNECT_TIMEOUT_MS = 3000;
+// Close code for the page when the broadcast relay is not running.
+const BROADCAST_UNAVAILABLE = 4503;
 const PUBLIC_FILES = new Set(['/favicon.svg']);
 
 function escapeHtml(text) {
@@ -172,19 +179,24 @@ export function createGateway({ config, publicDirectory, version, whois, log = c
     socket.on('error', () => socket.destroy());
 
     const { pathname } = new URL(request.url, config.publicOrigin);
-    if (pathname !== '/ws') {
+    const isBroadcast = pathname === '/broadcast' && config.broadcast !== null;
+    if (pathname !== '/ws' && !isBroadcast) {
       refuseUpgrade(socket, 404, 'Not Found');
       return;
     }
     const decision = await access.check(request);
     if (!decision.ok) {
-      log(`deny code=${decision.code} node=${decision.identity?.node ?? '-'} path=/ws`);
+      log(`deny code=${decision.code} node=${decision.identity?.node ?? '-'} path=${pathname}`);
       refuseUpgrade(socket, 403, 'Forbidden');
       return;
     }
     if (!access.checkOrigin(request)) {
-      log(`deny code=wrong-origin node=${decision.identity.node} path=/ws origin=${JSON.stringify(request.headers.origin ?? null)}`);
+      log(`deny code=wrong-origin node=${decision.identity.node} path=${pathname} origin=${JSON.stringify(request.headers.origin ?? null)}`);
       refuseUpgrade(socket, 403, 'Forbidden');
+      return;
+    }
+    if (isBroadcast) {
+      broadcastSockets.handleUpgrade(request, socket, head, (webSocket) => bridgeBroadcast(webSocket, decision.identity));
       return;
     }
 
@@ -282,6 +294,56 @@ export function createGateway({ config, publicDirectory, version, whois, log = c
     }
   }
 
+  // ----- broadcast: owner page ↔ relay owner socket -----
+
+  const broadcastSockets = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: MAX_BROADCAST_MESSAGE_BYTES,
+  });
+  const broadcastLinks = new Set();
+
+  function bridgeBroadcast(page, identity) {
+    const relay = new WebSocket(`ws+unix://${config.broadcast.socket}:/owner`, {
+      perMessageDeflate: false,
+      maxPayload: MAX_BROADCAST_MESSAGE_BYTES,
+      handshakeTimeout: BROADCAST_CONNECT_TIMEOUT_MS,
+    });
+    const link = { page, relay };
+    broadcastLinks.add(link);
+    const early = [];
+    let opened = false;
+    let finished = false;
+
+    function finish(code, reason) {
+      if (finished) return;
+      finished = true;
+      broadcastLinks.delete(link);
+      if (page.readyState === WebSocket.OPEN || page.readyState === WebSocket.CONNECTING) page.close(code, reason);
+      if (relay.readyState === WebSocket.OPEN || relay.readyState === WebSocket.CONNECTING) relay.terminate();
+      log(`broadcast-close node=${identity.node} code=${code}`);
+    }
+
+    // Only text messages pass; the protocol is JSON both ways.
+    page.on('message', (data, isBinary) => {
+      if (isBinary) return finish(1003, 'text-only');
+      if (opened) relay.send(data.toString('utf8'));
+      else early.push(data.toString('utf8'));
+    });
+    relay.on('open', () => {
+      opened = true;
+      log(`broadcast-open node=${identity.node}`);
+      for (const text of early.splice(0)) relay.send(text);
+    });
+    relay.on('message', (data, isBinary) => {
+      if (!isBinary && page.readyState === WebSocket.OPEN) page.send(data.toString('utf8'));
+    });
+    relay.on('error', () => finish(BROADCAST_UNAVAILABLE, 'broadcast-unavailable'));
+    relay.on('close', (code) => finish(opened && code >= 4000 ? code : BROADCAST_UNAVAILABLE, opened ? 'relay-closed' : 'broadcast-unavailable'));
+    page.on('close', () => finish(1000, 'page-closed'));
+    page.on('error', () => page.terminate());
+  }
+
   server.on('upgrade', (request, socket, head) => {
     handleUpgrade(request, socket, head).catch((error) => {
       log(`error upgrade-failed message=${JSON.stringify(error.message)}`);
@@ -302,6 +364,10 @@ export function createGateway({ config, publicDirectory, version, whois, log = c
   function close() {
     for (const session of sessions) {
       session.link?.end(CLOSE.serverStopping, 'gateway-stopping');
+    }
+    for (const { page, relay } of broadcastLinks) {
+      page.close(CLOSE.serverStopping, 'gateway-stopping');
+      relay.terminate();
     }
     return new Promise((resolve) => {
       server.close(() => resolve());

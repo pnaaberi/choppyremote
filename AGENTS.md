@@ -52,7 +52,7 @@ prompt (`docs/security.md`, "Without Tailscale: local access").
 ## Where things are
 
 - Source of truth: this repository on ChoppyPC. Build and test here. ChoppyMini only receives finished files.
-- `gateway/` Node gateway. `web/` frontend. `deploy/` units, example config, password script. `launcher/` ChoppyPC launcher
+- `gateway/` Node gateway. `stream/` broadcast relay (`docs/broadcast.md`). `web/` frontend, `web/viewer/` the public watch page. `deploy/` units, example config, password script. `launcher/` ChoppyPC launcher
   and the app window's Firefox profile settings (re-run `launcher/install.sh <address>` after changing them).
 - Deploy with `scripts/deploy.sh` (needs a clean Git tree). Roll back with `scripts/deploy.sh --rollback`.
 - On ChoppyMini the service directory is `~/services/web/choppyremote`; follow `/home/choppymini/AGENTS.md` there.
@@ -73,6 +73,10 @@ prompt (`docs/security.md`, "Without Tailscale: local access").
 - x11vnc gets no TCP listener: keep `-rfbport 0 -rfbportv6 0` and `RestrictAddressFamilies=AF_UNIX`. Do not add `-localhost`; it rejects unix-socket clients.
 - krfb (ChoppyPC) always listens on every interface, so its unit keeps `PrivateNetwork=yes`; socat is the only way in. Never run ChoppyPC's private krfb settings outside that unit. See `docs/choppypc.md`.
 - Never enable Tailscale Funnel, automatic login, or a passwordless VNC server. Never touch other Serve routes.
+  The one exception, asked for by the owner on 2026-11-27: the **broadcast relay** (`stream/`, `docs/broadcast.md`)
+  turns Funnel on for its own port only while the owner runs a broadcast. It is a separate process that cannot
+  reach the VNC socket, and viewers are receive-only. Never route Funnel to the gateway, never give the relay a
+  path to the desktop, and never let a viewer message do anything but join, answer or send ICE candidates.
 - Never put a reverse proxy or a tunnel service in front of the gateway, in either mode.
 - No password, token, e-mail address or clipboard text in the repository, bundles, URLs, logs or `localStorage`.
 - `devIdentity` in the gateway configuration is for localhost tests only, and still passes the allowlists; configuration validation enforces that.
@@ -84,6 +88,8 @@ prompt (`docs/security.md`, "Without Tailscale: local access").
 npm test                              # gateway: configuration, access decision, HTTP and WebSocket rules
 npm run build && npm run test:e2e     # Chromium and Firefox against the fake VNC server
 ```
+
+`test/e2e/broadcast.test.mjs` runs Broadcast in Firefox with a canvas in place of the screen picker.
 
 Add or adjust a test with every behaviour change. The fake server in `test/support/fake-rfb.mjs`
 records what reached "the desktop"; assert on that, not on what the page drew.

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0b0d">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Live screen</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/assets/viewer.css">
+  <script type="module" src="/assets/viewer.js"></script>
+</head>
+<body>
+  <main class="stage" id="stage" data-state="join">
+    <!-- muted until the viewer clicks Watch: browsers only play sound after a click. -->
+    <video class="video" id="video" playsinline autoplay muted disablepictureinpicture></video>
+
+    <section class="card" id="card" aria-labelledby="card-title">
+      <h1 class="card-title" id="card-title">Live screen</h1>
+      <p class="card-text" id="card-text">You are invited to watch someone's screen and hear them talk. You can only watch; nothing you do here reaches their computer.</p>
+      <form class="card-form" id="join-form">
+        <label class="label" for="name">Your name <span class="muted">(shown to the host)</span></label>
+        <input class="input" id="name" name="name" maxlength="40" autocomplete="nickname" spellcheck="false">
+        <button class="button button-primary" id="watch" type="submit">Watch with sound</button>
+      </form>
+      <button class="button" id="retry" type="button" hidden>Try again</button>
+    </section>
+
+    <div class="controls" id="controls" hidden>
+      <span class="live" id="live-label"><span class="live-dot" aria-hidden="true"></span>Live</span>
+      <span class="spacer"></span>
+      <button class="button" id="sound" type="button" aria-pressed="true">Sound on</button>
+      <button class="button" id="fullscreen" type="button">Full screen</button>
+    </div>
+  </main>
+</body>
+</html>

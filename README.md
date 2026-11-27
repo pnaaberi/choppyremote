@@ -36,6 +36,7 @@ the device you are on. Each computer asks for its own desktop password.
 | [User guide](docs/user-guide.md) | Choosing a computer, every control, display modes and zoom, mouse, touch, cursor, keyboard, clipboard, windows, limits |
 | [ChoppyRemote on ChoppyPC](docs/choppypc.md) | The ChoppyPC installation: krfb, its network namespace, the patched build, setup, limits |
 | [Operations](docs/operations.md) | Start, stop, restart, logs, password, allowlist, deploy, rollback, removal, troubleshooting |
+| [Broadcast](docs/broadcast.md) | Showing a screen and your voice to someone outside the tailnet through a read-only watch link |
 | [Security](docs/security.md) | Who can get in, what each check does, the lockout, what is not protected |
 | [Architecture](docs/architecture.md) | Components, configuration, request rules, state machine, chooser, input, cursor, file map |
 | [Development](docs/development.md) | Build, tests, the fake VNC server, design tokens and components |

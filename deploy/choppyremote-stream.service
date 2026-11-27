@@ -1,0 +1,32 @@
+[Unit]
+Description=ChoppyRemote: broadcast relay (read-only watch link; Funnel only while live)
+Documentation=file://%h/services/web/choppyremote/docs/broadcast.md
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/services/web/choppyremote/current
+ExecStart=/usr/bin/node --max-old-space-size=64 \
+    %h/services/web/choppyremote/current/stream.mjs \
+    --config %h/.config/choppyremote/stream.json
+Restart=on-failure
+RestartSec=3
+# The owner socket the gateway connects to: %t/choppyremote-broadcast/owner.sock
+RuntimeDirectory=choppyremote-broadcast
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+# The relay has nothing to do with the desktop: it cannot even see the VNC socket.
+InaccessiblePaths=-%t/choppyremote
+# AF_INET for the loopback listener; AF_UNIX for the owner socket and for
+# `tailscale funnel` talking to tailscaled.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=true
+MemoryMax=192M
+
+[Install]
+WantedBy=default.target

@@ -197,6 +197,19 @@ export function validateConfig(raw) {
     devIdentity = { login: login.toLowerCase(), node: node.toLowerCase() };
   }
 
+  // Broadcast (stream/): the relay's owner socket. The gateway bridges the
+  // owner's /broadcast WebSocket to it after the same identity and Origin
+  // checks as /ws. Absent: the page offers no Broadcast button.
+  let broadcast = null;
+  if (raw.broadcast !== undefined && raw.broadcast !== null) {
+    const socket = raw.broadcast?.socket;
+    if (typeof socket !== 'string' || !isAbsolute(socket)) {
+      throw new ConfigError('broadcast.socket must be an absolute path to the broadcast relay owner socket');
+    }
+    if (socket === raw.vncSocket) throw new ConfigError('broadcast.socket must not be the VNC socket');
+    broadcast = Object.freeze({ socket });
+  }
+
   const connectRate = { ...DEFAULTS.connectRate, ...(raw.connectRate ?? {}) };
   const lockout = { ...DEFAULTS.lockout, ...(raw.lockout ?? {}) };
   for (const key of Object.keys(DEFAULTS.lockout)) requirePositiveInteger(lockout[key], `lockout.${key}`);
@@ -229,6 +242,7 @@ export function validateConfig(raw) {
       maxLockSeconds: lockout.maxLockSeconds,
     }),
     devIdentity,
+    broadcast,
   });
 }
 

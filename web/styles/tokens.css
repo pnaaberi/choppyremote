@@ -56,6 +56,7 @@
   --color-ok: var(--green-5);
   --color-busy: var(--amber-5);
   --color-danger: var(--red-5);
+  --color-live: var(--red-5); /* Broadcast is on: people outside can see the screen */
   --color-idle: var(--gray-6);
 
   /* Typography */

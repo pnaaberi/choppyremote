@@ -1,0 +1,414 @@
+// Broadcast relay checks: configuration safety, who may join, what a viewer
+// may send, the owner's controls, Funnel on only while live, and the
+// gateway's owner-only /broadcast bridge.
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import WebSocket from 'ws';
+
+import { validateConfig } from '../../gateway/config.mjs';
+import { createGateway } from '../../gateway/server.mjs';
+import { ConfigError, validateStreamConfig } from '../../stream/config.mjs';
+import { cleanName, createStreamServer, VIEWER_CLOSE } from '../../stream/server.mjs';
+
+const BASE = {
+  listen: { host: '127.0.0.1', port: 3591 },
+  publicOrigin: 'https://pc.example.ts.net:10000',
+  ownerSocket: '/run/user/1000/choppyremote/broadcast.sock',
+  funnel: { port: 10000 },
+};
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe('relay configuration', () => {
+  test('accepts the production shape', () => {
+    const config = validateStreamConfig(BASE);
+    assert.equal(config.funnel.port, 10000);
+    assert.equal(config.maxViewers, 5);
+    assert.ok(config.iceServers.length > 0);
+  });
+
+  test('never binds a routable address', () => {
+    for (const host of ['0.0.0.0', '::', '100.64.0.5']) {
+      assert.throws(() => validateStreamConfig({ ...BASE, listen: { host, port: 3591 } }), ConfigError);
+    }
+  });
+
+  test('Funnel only on its own ports, matching the public origin', () => {
+    assert.throws(() => validateStreamConfig({ ...BASE, funnel: { port: 3590 } }), ConfigError);
+    assert.throws(() => validateStreamConfig({ ...BASE, funnel: { port: 8443 } }), ConfigError);
+    assert.throws(() => validateStreamConfig({ ...BASE, publicOrigin: 'http://localhost:10000' }), ConfigError);
+  });
+
+  test('refuses plain http on a real host, relative sockets and silly viewer limits', () => {
+    assert.throws(() => validateStreamConfig({ ...BASE, publicOrigin: 'http://pc.example.ts.net:10000', funnel: undefined }), ConfigError);
+    assert.throws(() => validateStreamConfig({ ...BASE, ownerSocket: 'broadcast.sock' }), ConfigError);
+    assert.throws(() => validateStreamConfig({ ...BASE, maxViewers: 0 }), ConfigError);
+    assert.throws(() => validateStreamConfig({ ...BASE, maxViewers: 100 }), ConfigError);
+    assert.throws(() => validateStreamConfig({ ...BASE, iceServers: [{ urls: 'http://evil.example' }] }), ConfigError);
+  });
+
+  test('gateway broadcast socket must be absolute and not the VNC socket', () => {
+    const gateway = {
+      listen: { host: '127.0.0.1', port: 3590 },
+      publicOrigin: 'https://pc.example.ts.net:3590',
+      vncSocket: '/run/user/1000/choppyremote/vnc.sock',
+      allowedLogins: ['owner@example.com'],
+      allowedNodes: ['laptop'],
+    };
+    assert.equal(validateConfig(gateway).broadcast, null);
+    assert.equal(validateConfig({ ...gateway, broadcast: { socket: BASE.ownerSocket } }).broadcast.socket, BASE.ownerSocket);
+    assert.throws(() => validateConfig({ ...gateway, broadcast: { socket: 'relative.sock' } }));
+    assert.throws(() => validateConfig({ ...gateway, broadcast: { socket: gateway.vncSocket } }));
+  });
+
+  test('viewer names are short plain text', () => {
+    assert.equal(cleanName('  Ann\u0000‮  Smith\n', 'x'), 'Ann Smith');
+    assert.equal(cleanName('a'.repeat(100), 'x').length, 40);
+    assert.equal(cleanName('', 'Viewer 1'), 'Viewer 1');
+    assert.equal(cleanName(42, 'Viewer 1'), 'Viewer 1');
+  });
+});
+
+// A collector for one socket's JSON messages and close.
+function watch(webSocket) {
+  const messages = [];
+  const waiters = [];
+  const closed = new Promise((resolve) => {
+    webSocket.on('close', (code, reason) => resolve({ code, reason: reason.toString() }));
+  });
+  webSocket.on('error', () => {});
+  webSocket.on('message', (data) => {
+    const message = JSON.parse(data.toString());
+    messages.push(message);
+    for (const waiter of [...waiters]) {
+      if (waiter.match(message)) {
+        waiters.splice(waiters.indexOf(waiter), 1);
+        waiter.resolve(message);
+      }
+    }
+  });
+  return {
+    messages,
+    closed,
+    next(match, timeoutMs = 3000) {
+      const found = messages.find(match);
+      if (found) {
+        messages.splice(messages.indexOf(found), 1);
+        return Promise.resolve(found);
+      }
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('timed out waiting for a message')), timeoutMs);
+        waiters.push({ match, resolve: (message) => (clearTimeout(timer), messages.splice(messages.indexOf(message), 1), resolve(message)) });
+      });
+    },
+    open: new Promise((resolve) => webSocket.on('open', resolve)),
+    send: (message) => webSocket.send(JSON.stringify(message)),
+    socket: webSocket,
+  };
+}
+
+describe('broadcast relay', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cmr-stream-'));
+  const publicDirectory = join(directory, 'public');
+  const ownerSocket = join(directory, 'broadcast.sock');
+  const publicOrigin = 'https://pc.example.ts.net:10000';
+  const commands = [];
+  let relay;
+  let port;
+  let owner;
+
+  function viewer(origin = publicOrigin) {
+    return watch(new WebSocket(`ws://127.0.0.1:${port}/live`, { origin }));
+  }
+
+  async function connectOwner() {
+    const client = watch(new WebSocket(`ws+unix://${ownerSocket}:/owner`));
+    await client.open;
+    await client.next((message) => message.type === 'state');
+    return client;
+  }
+
+  function secretOf(state) {
+    return new URL(state.link).hash.slice(1);
+  }
+
+  async function startLive() {
+    owner.send({ type: 'start' });
+    return owner.next((message) => message.type === 'state' && message.live);
+  }
+
+  async function joinedViewer(name = 'Ann') {
+    owner.send({ type: 'admit', open: true });
+    const state = await owner.next((message) => message.type === 'state');
+    const client = viewer();
+    await client.open;
+    client.send({ type: 'join', token: secretOf(state), name });
+    await client.next((message) => message.type === 'joined');
+    const joined = await owner.next((message) => message.type === 'viewer-joined');
+    return { client, id: joined.viewer };
+  }
+
+  before(async () => {
+    mkdirSync(join(publicDirectory, 'assets'), { recursive: true });
+    writeFileSync(join(publicDirectory, 'index.html'), '<!doctype html><title>Live screen</title>');
+    writeFileSync(join(publicDirectory, 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    relay = createStreamServer({
+      config: validateStreamConfig({
+        listen: { host: '127.0.0.1', port: 0 },
+        publicOrigin,
+        ownerSocket,
+        funnel: { port: 10000 },
+        maxViewers: 2,
+        iceServers: [],
+      }),
+      publicDirectory,
+      version: 'test',
+      log: () => {},
+      runCommand: async (command, args) => {
+        commands.push(args.join(' '));
+        return { ok: true, output: '' };
+      },
+    });
+    ({ port } = await relay.listen());
+  });
+
+  beforeEach(async () => {
+    owner?.socket.close();
+    await sleep(30);
+    owner = await connectOwner();
+    commands.length = 0;
+  });
+
+  after(async () => {
+    owner?.socket.close();
+    await relay.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  test('the watch page is static and locked down; nothing else exists', async () => {
+    const page = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(page.status, 200);
+    const csp = page.headers.get('content-security-policy');
+    assert.match(csp, /default-src 'none'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.match(page.headers.get('permissions-policy'), /microphone=\(\)/);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/ws`)).status, 404);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/api/status`)).status, 404);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/`, { method: 'POST' })).status, 405);
+  });
+
+  test('a socket from another origin, or to another path, is refused before the upgrade', async () => {
+    const wrong = viewer('https://evil.example');
+    assert.equal((await wrong.closed).code, 1006);
+    const other = watch(new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin: publicOrigin }));
+    assert.equal((await other.closed).code, 1006);
+  });
+
+  test('nobody joins while not live, or with a wrong link', async () => {
+    owner.send({ type: 'admit', open: true });
+    const secret = secretOf(await owner.next((message) => message.type === 'state'));
+    const early = viewer();
+    await early.open;
+    early.send({ type: 'join', token: secret });
+    assert.equal((await early.closed).code, VIEWER_CLOSE.notLive);
+
+    await startLive();
+    const wrong = viewer();
+    await wrong.open;
+    wrong.send({ type: 'join', token: 'A'.repeat(24) });
+    assert.equal((await wrong.closed).code, VIEWER_CLOSE.badLink);
+  });
+
+  test('Funnel goes on when the broadcast starts and off when it stops', async () => {
+    await startLive();
+    await sleep(20);
+    assert.deepEqual(commands, ['funnel --bg --yes --https=10000 http://127.0.0.1:0']);
+    owner.send({ type: 'stop' });
+    await owner.next((message) => message.type === 'state' && !message.live);
+    await sleep(20);
+    assert.equal(commands.at(-1), 'funnel --https=10000 off');
+  });
+
+  test('signalling passes between owner and viewer, tagged by viewer', async () => {
+    await startLive();
+    const { client, id } = await joinedViewer('  Bea  ');
+    const state = await owner.next((message) => message.type === 'state' && message.viewers.length === 1);
+    assert.equal(state.viewers[0].name, 'Bea');
+
+    owner.send({ type: 'offer', viewer: id, sdp: 'v=0 offer' });
+    assert.equal((await client.next((message) => message.type === 'offer')).sdp, 'v=0 offer');
+    client.send({ type: 'answer', sdp: 'v=0 answer' });
+    const answer = await owner.next((message) => message.type === 'answer');
+    assert.deepEqual(answer, { type: 'answer', viewer: id, sdp: 'v=0 answer' });
+    client.send({ type: 'ice', candidate: { candidate: 'candidate:1 1 udp 1 192.0.2.1 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 } });
+    assert.equal((await owner.next((message) => message.type === 'ice')).viewer, id);
+    client.socket.close();
+    await client.closed;
+  });
+
+  test('a viewer that sends anything else is disconnected', async () => {
+    await startLive();
+    for (const bad of [{ type: 'kick', viewer: 'v1' }, { type: 'start' }, { type: 'answer', sdp: 'x'.repeat(70_000) }, { type: 'ice', candidate: { candidate: 'x', extra: 1 } }]) {
+      const { client } = await joinedViewer();
+      client.send(bad);
+      assert.equal((await client.closed).code, bad.sdp ? 1009 : VIEWER_CLOSE.protocol, JSON.stringify(bad).slice(0, 40));
+    }
+    const binary = viewer();
+    await binary.open;
+    binary.socket.send(Buffer.from([1, 2, 3]));
+    assert.equal((await binary.closed).code, VIEWER_CLOSE.protocol);
+  });
+
+  test('the owner removes a viewer, closes the door, and the limit holds', async () => {
+    await startLive();
+    const first = await joinedViewer('One');
+    owner.send({ type: 'kick', viewer: first.id });
+    assert.equal((await first.client.closed).code, VIEWER_CLOSE.removed);
+
+    const a = await joinedViewer('A');
+    const b = await joinedViewer('B');
+    const state = await owner.next((message) => message.type === 'state' && message.viewers.length === 2);
+    const third = viewer();
+    await third.open;
+    third.send({ type: 'join', token: secretOf(state) });
+    assert.equal((await third.closed).code, VIEWER_CLOSE.full);
+
+    owner.send({ type: 'kick', viewer: b.id });
+    await b.client.closed;
+    owner.send({ type: 'admit', open: false });
+    const closedState = await owner.next((message) => message.type === 'state' && message.open === false);
+    const late = viewer();
+    await late.open;
+    late.send({ type: 'join', token: secretOf(closedState) });
+    assert.equal((await late.closed).code, VIEWER_CLOSE.closedToNew);
+    assert.equal(a.client.socket.readyState, WebSocket.OPEN, 'people already watching stay');
+  });
+
+  test('a new link removes everyone and the old link stops working', async () => {
+    const before = await startLive();
+    const { client } = await joinedViewer();
+    owner.send({ type: 'new-link' });
+    assert.equal((await client.closed).code, VIEWER_CLOSE.badLink);
+    const after = await owner.next((message) => message.type === 'state' && message.link !== before.link);
+    assert.notEqual(secretOf(after), secretOf(before));
+    const old = viewer();
+    await old.open;
+    old.send({ type: 'join', token: secretOf(before) });
+    assert.equal((await old.closed).code, VIEWER_CLOSE.badLink);
+  });
+
+  test('the broadcast ends when the owner page goes away', async () => {
+    await startLive();
+    const { client } = await joinedViewer();
+    commands.length = 0;
+    owner.socket.close();
+    assert.equal((await client.closed).code, VIEWER_CLOSE.ended);
+    await sleep(20);
+    assert.equal(commands.at(-1), 'funnel --https=10000 off');
+    owner = null;
+  });
+
+  test('a second owner page takes over and the first is told', async () => {
+    await startLive();
+    const { client } = await joinedViewer();
+    const second = await connectOwner();
+    assert.equal((await owner.closed).code, 4409);
+    assert.equal((await client.closed).code, VIEWER_CLOSE.ended);
+    owner = second;
+  });
+});
+
+describe('gateway /broadcast bridge', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cmr-bridge-'));
+  const publicDirectory = join(directory, 'public');
+  const relayPublic = join(directory, 'relay-public');
+  const ownerSocket = join(directory, 'broadcast.sock');
+  let relay;
+  let withBroadcast;
+  let without;
+
+  async function gatewayFor(extra) {
+    const make = (port) =>
+      createGateway({
+        config: validateConfig({
+          listen: { host: '127.0.0.1', port },
+          publicOrigin: `http://127.0.0.1:${port}`,
+          vncSocket: join(directory, 'vnc.sock'),
+          allowedLogins: ['dev@example.test'],
+          allowedNodes: ['devbox'],
+          devIdentity: { login: 'dev@example.test', node: 'devbox' },
+          ...extra,
+        }),
+        publicDirectory,
+        version: 'test',
+        log: () => {},
+      });
+    const probe = make(0);
+    const { port } = await probe.listen();
+    await probe.close();
+    const gateway = make(port);
+    await gateway.listen();
+    return { gateway, origin: `http://127.0.0.1:${port}` };
+  }
+
+  before(async () => {
+    for (const folder of [publicDirectory, relayPublic]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(publicDirectory, 'index.html'), '<!doctype html><meta name="cmr-settings" content="">');
+    writeFileSync(join(relayPublic, 'index.html'), '<!doctype html>');
+    relay = createStreamServer({
+      config: validateStreamConfig({ listen: { host: '127.0.0.1', port: 0 }, publicOrigin: 'http://localhost:1', ownerSocket, iceServers: [] }),
+      publicDirectory: relayPublic,
+      version: 'test',
+      log: () => {},
+    });
+    await relay.listen();
+    withBroadcast = await gatewayFor({ broadcast: { socket: ownerSocket } });
+    without = await gatewayFor({});
+  });
+
+  after(async () => {
+    await withBroadcast.gateway.close();
+    await without.gateway.close();
+    await relay.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  test('the page learns whether Broadcast exists', async () => {
+    const page = await (await fetch(`${withBroadcast.origin}/`)).text();
+    assert.match(page, /&quot;broadcast&quot;:true/);
+    const plain = await (await fetch(`${without.origin}/`)).text();
+    assert.match(plain, /&quot;broadcast&quot;:false/);
+  });
+
+  test('the owner page reaches the relay through the gateway', async () => {
+    const page = watch(new WebSocket(`${withBroadcast.origin.replace('http', 'ws')}/broadcast`, { origin: withBroadcast.origin }));
+    const state = await page.next((message) => message.type === 'state');
+    assert.equal(state.live, false);
+    page.send({ type: 'start' });
+    assert.equal((await page.next((message) => message.type === 'state' && message.live)).live, true);
+    page.socket.close();
+    await page.closed;
+    await sleep(30);
+    assert.equal(relay.hub.live, false, 'closing the owner page ends the broadcast');
+  });
+
+  test('another origin, or a gateway without Broadcast, gets no bridge', async () => {
+    const wrong = watch(new WebSocket(`${withBroadcast.origin.replace('http', 'ws')}/broadcast`, { origin: 'https://evil.example' }));
+    assert.equal((await wrong.closed).code, 1006);
+    const none = watch(new WebSocket(`${without.origin.replace('http', 'ws')}/broadcast`, { origin: without.origin }));
+    assert.equal((await none.closed).code, 1006);
+  });
+
+  test('a stopped relay is reported with its own close code', async () => {
+    const down = await gatewayFor({ broadcast: { socket: join(directory, 'missing.sock') } });
+    const page = watch(new WebSocket(`${down.origin.replace('http', 'ws')}/broadcast`, { origin: down.origin }));
+    assert.equal((await page.closed).code, 4503);
+    await down.gateway.close();
+  });
+});

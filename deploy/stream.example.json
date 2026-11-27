@@ -1,0 +1,8 @@
+{
+  "listen": { "host": "127.0.0.1", "port": 3591 },
+  "publicOrigin": "https://HOST.TAILNET.ts.net:10000",
+  "ownerSocket": "/run/user/1000/choppyremote-broadcast/owner.sock",
+  "funnel": { "port": 10000 },
+  "maxViewers": 5,
+  "iceServers": [{ "urls": "stun:stun.cloudflare.com:3478" }]
+}

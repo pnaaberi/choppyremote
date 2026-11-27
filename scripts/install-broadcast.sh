@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Adds Broadcast to an installed ChoppyRemote (Tailscale installations only):
+# the relay service, its configuration, and the gateway's link to it.
+# Run after scripts/install-kde.sh (or install-x11.sh) has installed the
+# current release. See docs/broadcast.md.
+#
+#   scripts/install-broadcast.sh            install or update
+#   scripts/install-broadcast.sh --remove   stop the relay and remove Broadcast
+#
+# What it changes:
+#   ~/.config/choppyremote/stream.json                   created once
+#   ~/.config/choppyremote/config.json                   adds "broadcast" (backup next to it)
+#   ~/.config/systemd/user/choppyremote-stream.service
+#
+# Nothing becomes public here. Tailscale Funnel is turned on for the one
+# configured port only while the owner runs a broadcast from the page, and off
+# when it stops.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=lib.sh
+. scripts/lib.sh
+
+STREAM_UNIT=choppyremote-stream.service
+GATEWAY_UNIT=choppyremote-gateway.service
+STREAM_CONFIG="$HOME/.config/choppyremote/stream.json"
+FUNNEL_PORT=10000
+RELAY_PORT=3591
+owner_socket="/run/user/$(id -u)/choppyremote-broadcast/owner.sock"
+
+set_gateway_broadcast() {
+    cp -p "$CONFIG" "$CONFIG.bak-broadcast"
+    python3 - "$CONFIG" "$1" <<'PY'
+import json, sys
+path, socket = sys.argv[1:3]
+with open(path) as f:
+    config = json.load(f)
+if socket:
+    config["broadcast"] = {"socket": socket}
+else:
+    config.pop("broadcast", None)
+with open(path, "w") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
+PY
+}
+
+if [ "${1:-}" = --remove ]; then
+    systemctl --user disable --now --quiet "$STREAM_UNIT" 2>/dev/null || true
+    tailscale funnel --https="$FUNNEL_PORT" off >/dev/null 2>&1 || true
+    set_gateway_broadcast ""
+    systemctl --user restart "$GATEWAY_UNIT"
+    say "Broadcast removed. $STREAM_CONFIG is kept."
+    exit 0
+fi
+
+[ -f "$CONFIG" ] || fail "install ChoppyRemote first (scripts/install.sh)"
+[ "$(config_access)" != local ] || fail "Broadcast needs Tailscale Funnel; this installation runs without Tailscale"
+[ -f "$SERVICE_DIR/current/stream.mjs" ] || fail "the installed release has no relay; update it first with scripts/install-choppypc.sh"
+node=$(node_path) || fail "Node 22 or newer is needed"
+
+# The Funnel port must be free or already the relay's.
+if tailscale serve status --json 2>/dev/null | python3 -c '
+import json, sys
+port, target = sys.argv[1], sys.argv[2]
+status = json.load(sys.stdin) or {}
+for host, web in (status.get("Web") or {}).items():
+    if host.endswith(":" + port):
+        proxies = [h.get("Proxy") for h in (web.get("Handlers") or {}).values()]
+        sys.exit(0 if proxies == [target] else 1)
+sys.exit(0)
+' "$FUNNEL_PORT" "http://127.0.0.1:$RELAY_PORT"; then :; else
+    fail "Tailscale port $FUNNEL_PORT already serves something else; Broadcast needs it"
+fi
+
+if [ ! -f "$STREAM_CONFIG" ]; then
+    dns=$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+    umask 077
+    python3 - "$STREAM_CONFIG" "https://$dns:$FUNNEL_PORT" "$owner_socket" "$RELAY_PORT" "$FUNNEL_PORT" <<'PY'
+import json, sys
+path, origin, socket, relay_port, funnel_port = sys.argv[1:6]
+config = {
+    "listen": {"host": "127.0.0.1", "port": int(relay_port)},
+    "publicOrigin": origin,
+    "ownerSocket": socket,
+    "funnel": {"port": int(funnel_port)},
+    "maxViewers": 5,
+    "iceServers": [{"urls": "stun:stun.cloudflare.com:3478"}],
+}
+with open(path, "w") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
+PY
+    say "created $STREAM_CONFIG"
+fi
+
+if render_unit "deploy/$STREAM_UNIT" "$STREAM_UNIT" -e "s#/usr/bin/node #$node #"; then
+    systemctl --user daemon-reload
+fi
+systemctl --user enable --quiet "$STREAM_UNIT"
+systemctl --user restart "$STREAM_UNIT"
+
+if ! python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("broadcast") else 1)' "$CONFIG"; then
+    set_gateway_broadcast "$owner_socket"
+    say "added Broadcast to $CONFIG (backup: $CONFIG.bak-broadcast)"
+fi
+systemctl --user restart "$GATEWAY_UNIT"
+
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    curl -fsS --max-time 2 "http://127.0.0.1:$RELAY_PORT/healthz" >/dev/null 2>&1 && break
+    sleep 0.5
+done
+curl -fsS --max-time 5 "http://127.0.0.1:$RELAY_PORT/healthz" || fail "the relay did not start; see: journalctl --user -u $STREAM_UNIT -n 30"
+echo
+wait_for_gateway || fail "the gateway did not start; see: journalctl --user -u $GATEWAY_UNIT -n 30"
+say "Broadcast is ready. Open ChoppyRemote and use the Broadcast button in the toolbar."
