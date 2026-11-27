@@ -30,6 +30,10 @@ INK_FADE = 1.0
 CURSOR_IDLE = 3.0  # then drawn faint
 CURSOR_GONE = 15.0
 INK_WIDTH = 3.0
+# Never more drawing work than this, whatever arrives.
+MAX_POINTS_PER_STROKE = 2000
+MAX_STROKES = 64
+STROKE_OPEN_SECONDS = 10.0
 RECONNECT_MS = 2000
 FRAME_MS = 33
 
@@ -79,10 +83,15 @@ class Overlay(QWidget):
                 }
         elif kind == "ink" and isinstance(message.get("viewer"), str):
             key = (message["viewer"], message.get("stroke"))
+            if key not in self.strokes and len(self.strokes) >= MAX_STROKES:
+                return
             stroke = self.strokes.setdefault(
-                key, {"colour": QColor(str(message.get("colour", "#ffffff"))), "points": [], "ended": None}
+                key,
+                {"colour": QColor(str(message.get("colour", "#ffffff"))), "points": [], "ended": None, "started": time.monotonic()},
             )
             for point in message.get("points", [])[:64]:
+                if len(stroke["points"]) >= MAX_POINTS_PER_STROKE:
+                    break
                 if isinstance(point, list) and len(point) == 2 and unit(point[0]) and unit(point[1]):
                     stroke["points"].append((point[0], point[1]))
             if message.get("end") is True:
@@ -107,6 +116,9 @@ class Overlay(QWidget):
         now = time.monotonic()
         for viewer in [v for v, c in self.cursors.items() if now - c["seen"] > CURSOR_GONE]:
             del self.cursors[viewer]
+        for stroke in self.strokes.values():
+            if stroke["ended"] is None and now - stroke["started"] > STROKE_OPEN_SECONDS:
+                stroke["ended"] = now  # a stroke that never ends still fades
         for key in [k for k, s in self.strokes.items() if self.alpha(s, now) <= 0]:
             del self.strokes[key]
         if not self.cursors and not self.strokes:

@@ -80,6 +80,9 @@ prompt (`docs/security.md`, "Without Tailscale: local access").
   pointer position or ink stroke that is only drawn (watch pages, the owner page, and the click-through on-screen
   overlay in `overlay/`). Nothing a viewer sends may ever become input on the desktop.
 - Never put a reverse proxy or a tunnel service in front of the gateway, in either mode.
+- The launcher's Firefox profile skips Firefox's screen and microphone question
+  (`media.navigator.permission.disabled`, for Broadcast in a window without a toolbar). That profile must only ever
+  open the owner's ChoppyRemote pages: never add links, navigation or a way to browse elsewhere in it.
 - No password, token, e-mail address or clipboard text in the repository, bundles, URLs, logs or `localStorage`.
 - `devIdentity` in the gateway configuration is for localhost tests only, and still passes the allowlists; configuration validation enforces that.
 - Changing an allowlist (`allowedNodes`, `allowedLogins`) is the owner's decision. Record it in the change ledger on ChoppyMini.

@@ -17,6 +17,9 @@ const OWN_INK_ECHO_MS = 700; // with the overlay, the picture shows our ink back
 const CURSOR_IDLE_MS = 3000;
 const CURSOR_GONE_MS = 15_000;
 const INK_WIDTH = 3;
+const MAX_POINTS_PER_STROKE = 2000;
+const MAX_STROKES = 64;
+const STROKE_OPEN_MS = 10_000; // a stroke that never ends still fades
 
 export function createInk({ stage, video, canvas, cursorLayer, tool, handle, penButton, send }) {
   const context = canvas.getContext('2d');
@@ -61,9 +64,10 @@ export function createInk({ stage, video, canvas, cursorLayer, tool, handle, pen
     return x < 0 || x > 1 || y < 0 || y > 1 ? null : [x, y];
   }
 
+  // Layout is measured once per frame, not per point.
+  let frameGeometry = null;
   function toStage([x, y]) {
-    const rect = pictureRect();
-    const base = stage.getBoundingClientRect();
+    const { rect, base } = frameGeometry ?? { rect: pictureRect(), base: stage.getBoundingClientRect() };
     return [rect.left - base.left + x * rect.width, rect.top - base.top + y * rect.height];
   }
 
@@ -89,10 +93,12 @@ export function createInk({ stage, video, canvas, cursorLayer, tool, handle, pen
   function draw() {
     frame = 0;
     sizeCanvas();
-    const { width, height } = stage.getBoundingClientRect();
-    context.clearRect(0, 0, width, height);
+    const base = stage.getBoundingClientRect();
+    frameGeometry = { rect: pictureRect(), base };
+    context.clearRect(0, 0, base.width, base.height);
     const now = performance.now();
     for (const [key, stroke] of strokes) {
+      if (stroke.endedAt === null && now - stroke.startedAt > STROKE_OPEN_MS) stroke.endedAt = now;
       const alpha = strokeAlpha(stroke, now);
       if (alpha <= 0) {
         strokes.delete(key);
@@ -121,6 +127,7 @@ export function createInk({ stage, video, canvas, cursorLayer, tool, handle, pen
     }
     context.globalAlpha = 1;
     renderCursors(now);
+    frameGeometry = null;
     if (strokes.size > 0 || cursors.size > 0) scheduleDraw();
   }
 
@@ -177,10 +184,12 @@ export function createInk({ stage, video, canvas, cursorLayer, tool, handle, pen
     const key = `${message.viewer}:${message.stroke}`;
     let stroke = strokes.get(key);
     if (!stroke) {
-      stroke = { colour: message.colour, points: [], endedAt: null, own: false };
+      if (strokes.size >= MAX_STROKES) return;
+      stroke = { colour: message.colour, points: [], endedAt: null, own: false, startedAt: performance.now() };
       strokes.set(key, stroke);
     }
-    stroke.points.push(...message.points);
+    const room = MAX_POINTS_PER_STROKE - stroke.points.length;
+    if (room > 0) stroke.points.push(...message.points.slice(0, room));
     if (message.end) stroke.endedAt = performance.now();
     scheduleDraw();
   }
@@ -232,7 +241,7 @@ export function createInk({ stage, video, canvas, cursorLayer, tool, handle, pen
     strokeCounter += 1;
     const point = [round(position[0]), round(position[1])];
     drawing = { id: strokeCounter, pending: [point] };
-    strokes.set(`me:${strokeCounter}`, { colour, points: [point], endedAt: null, own: true });
+    strokes.set(`me:${strokeCounter}`, { colour, points: [point], endedAt: null, own: true, startedAt: performance.now() });
     inkTimer = setInterval(() => flushInk(false), SEND_EVERY_MS);
     scheduleDraw();
   }
@@ -240,8 +249,15 @@ export function createInk({ stage, video, canvas, cursorLayer, tool, handle, pen
   function extendStroke(position) {
     if (!drawing) return;
     const point = [round(position[0]), round(position[1])];
+    const own = strokes.get(`me:${drawing.id}`);
+    // Long strokes are split, so each stays within the relay's limits.
+    if (!own || own.points.length >= MAX_POINTS_PER_STROKE - 1 || performance.now() - own.startedAt > STROKE_OPEN_MS - 500) {
+      endStroke();
+      startStroke(position);
+      return;
+    }
     drawing.pending.push(point);
-    strokes.get(`me:${drawing.id}`)?.points.push(point);
+    own.points.push(point);
     scheduleDraw();
   }
 

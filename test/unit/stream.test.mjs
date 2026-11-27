@@ -648,7 +648,7 @@ describe('cursors and ink', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  test('a cursor and ink reach the owner, the overlay and the other viewers, with name and colour', async () => {
+  test('a cursor and ink reach the overlay and the other viewers, with name and colour', async () => {
     const overlay = overlayClient();
     owner.send({ type: 'surface', width: 1920, height: 1080, displaySurface: 'monitor' });
     assert.deepEqual((await overlay.next((m) => m.type === 'surface' && m.surface)).surface, { width: 1920, height: 1080, displaySurface: 'monitor' });
@@ -661,7 +661,6 @@ describe('cursors and ink', () => {
     ann.client.send({ type: 'pointer', x: 0.25, y: 0.5 });
     const seen = await bob.client.next((m) => m.type === 'pointer');
     assert.deepEqual({ name: seen.name, x: seen.x, y: seen.y, colour: seen.colour }, { name: 'Ann', x: 0.25, y: 0.5, colour: ann.joined.colour });
-    assert.equal((await owner.next((m) => m.type === 'pointer')).name, 'Ann');
     assert.equal((await overlay.next((m) => m.type === 'pointer')).x, 0.25);
 
     ann.client.send({ type: 'ink', stroke: 1, points: [[0.1, 0.1], [0.2, 0.25]], end: true });
@@ -701,6 +700,28 @@ describe('cursors and ink', () => {
     assert.ok(received > 50 && received < 400, `some pointers dropped (${received})`);
     assert.equal(client.socket.readyState, WebSocket.OPEN, 'the fast viewer stays');
     client.socket.close();
+    watcher.client.socket.close();
+  });
+
+  test('ink stays within limits: open strokes, points per stroke, message size', async () => {
+    const { client } = await joinViewer('Busy');
+    const watcher = await joinViewer('Watcher');
+    const inkSeen = (stroke) => watcher.client.messages.filter((m) => m.type === 'ink' && m.stroke === stroke).length;
+    // Five open strokes: the fifth is dropped.
+    for (let stroke = 10; stroke < 15; stroke += 1) client.send({ type: 'ink', stroke, points: [[0.5, 0.5]] });
+    await sleep(200);
+    assert.equal(inkSeen(13), 1);
+    assert.equal(inkSeen(14), 0, 'a fifth open stroke is dropped');
+    // A stroke past 2,000 points stops being passed on.
+    for (let i = 0; i < 40; i += 1) {
+      client.send({ type: 'ink', stroke: 10, points: Array.from({ length: 64 }, () => [0.1, 0.1]) });
+      await sleep(18);
+    }
+    await sleep(200);
+    assert.ok(inkSeen(10) <= 33, `stroke 10 was cut off (${inkSeen(10)} pieces passed)`);
+    // An oversized message ends the connection.
+    client.socket.send(JSON.stringify({ type: 'pointer', x: 0.5, y: 0.5, pad: 'x'.repeat(5000) }));
+    assert.equal((await client.closed).code, VIEWER_CLOSE.protocol);
     watcher.client.socket.close();
   });
 

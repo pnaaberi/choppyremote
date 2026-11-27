@@ -42,6 +42,12 @@ const KEEPALIVE_INTERVAL_MS = 25_000;
 // Cursors and ink: frequent, small, and dropped (not punished) beyond this.
 const INTERACTION_RATE = { perSecond: 60, burst: 120 };
 const MAX_INK_POINTS = 64;
+// One viewer's ink at a time: open strokes, points per stroke, and how long
+// a stroke may stay open. Beyond these, ink is dropped, so a viewer cannot
+// pile up drawing work on the overlay or the other pages.
+const INK_LIMITS = { openStrokes: 4, pointsPerStroke: 2000, strokeSeconds: 10 };
+const MAX_INTERACTION_BYTES = 4096;
+const OVERLAY_BACKLOG_BYTES = 1024 * 1024;
 // One colour per viewer, readable on dark and light charts.
 const VIEWER_COLOURS = ['#ff6b6b', '#ffd166', '#06d6a0', '#4cc9f0', '#c77dff', '#f78c6b', '#a3e635', '#f472b6'];
 
@@ -250,7 +256,47 @@ export function createHub({ config, funnel, log }) {
 
   function tellOverlays(message) {
     const line = `${JSON.stringify(message)}\n`;
-    for (const socket of overlays) if (!socket.destroyed) socket.write(line);
+    for (const socket of overlays) {
+      if (socket.destroyed) continue;
+      // An overlay that stopped reading is dropped (it reconnects).
+      if (socket.writableLength > OVERLAY_BACKLOG_BYTES) {
+        socket.destroy();
+        continue;
+      }
+      socket.write(line);
+    }
+  }
+
+  // Keeps one viewer's strokes within INK_LIMITS; false: drop this piece.
+  function admitInk(viewer, ink) {
+    const now = Date.now();
+    const open = viewer.strokes ?? (viewer.strokes = new Map()); // stroke → { points, startedAt }
+    for (const [id, stroke] of open) {
+      if (now - stroke.startedAt > INK_LIMITS.strokeSeconds * 1000) {
+        open.delete(id);
+        (viewer.endedStrokes ?? (viewer.endedStrokes = new Set())).add(id);
+      }
+    }
+    let stroke = open.get(ink.stroke);
+    if (!stroke) {
+      if (open.size >= INK_LIMITS.openStrokes || viewer.endedStrokes?.has(ink.stroke)) return false;
+      stroke = { points: 0, startedAt: now };
+      open.set(ink.stroke, stroke);
+    }
+    const finish = () => {
+      // Ended or cut off: the same stroke number never opens again.
+      open.delete(ink.stroke);
+      const ended = viewer.endedStrokes ?? (viewer.endedStrokes = new Set());
+      ended.add(ink.stroke);
+      if (ended.size > 256) ended.delete(ended.values().next().value);
+    };
+    stroke.points += ink.points.length;
+    if (stroke.points > INK_LIMITS.pointsPerStroke) {
+      finish();
+      return false;
+    }
+    if (ink.end) finish();
+    return true;
   }
 
   function attachOverlay(socket) {
@@ -303,9 +349,10 @@ export function createHub({ config, funnel, log }) {
     } else {
       const ink = readInk(message);
       if (!ink) return false;
+      if (!admitInk(viewer, ink)) return true; // over the limits: dropped
       out = { type: 'ink', viewer: viewer.id, name: viewer.name, colour: viewer.colour, ...ink };
     }
-    tellOwner(out);
+    // The owner page does not draw these; the overlay and other viewers do.
     tellOverlays(out);
     for (const other of viewers.values()) if (other !== viewer) send(other.webSocket, out);
     return true;
@@ -547,6 +594,7 @@ export function createStreamServer({ config, publicDirectory, version, log = con
       if (!message) return webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
       // Cursors and ink have their own allowance; beyond it they are dropped.
       if (viewer && (message.type === 'pointer' || message.type === 'ink')) {
+        if (data.length > MAX_INTERACTION_BYTES) return webSocket.close(VIEWER_CLOSE.protocol, 'too-large');
         if (!allowInteraction()) return;
         if (!hub.viewerInteraction(viewer, message)) webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
         return;
