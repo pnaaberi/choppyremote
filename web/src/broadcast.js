@@ -427,7 +427,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     ui.state.dataset.tone = tone;
     ui.stateText.textContent = text;
     ui.publicNote.textContent = funnel.state === 'error' ? `Tailscale Funnel: ${funnel.message}` : isLive ? `${trackLabel()}. ${FUNNEL_TEXT[funnel.state] ?? ''}`.trim() : '';
-    if (!isLive && !host.self && funnel.state !== 'error') ui.publicNote.textContent = `The watch link runs on ${host.name}.`;
+    if (!isLive && !host.self && funnel.state !== 'error') ui.publicNote.textContent = `Shares a screen of the computer this browser runs on. The watch link runs on ${host.name}.`;
     ui.publicNote.hidden = ui.publicNote.textContent === '';
 
     ui.start.hidden = isLive;

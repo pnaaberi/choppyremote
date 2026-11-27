@@ -71,6 +71,13 @@ scripts/install-broadcast.sh       # the relay unit, ~/.config/choppyremote/stre
 scripts/install-broadcast.sh --remove
 ```
 
+**Broadcast from another computer's page.** The ChoppyPC launcher's app window shows ChoppyMini's page.
+To give that page the Broadcast button, mark the computer that runs the relay in ChoppyMini's
+`config.json`: `{"name": "ChoppyPC", "origin": "https://…:3590", "node": "choppypc-1", "broadcast": true}`
+under `computers`, then restart its gateway. The page then uses ChoppyPC's `/broadcast`, which accepts
+the exact page origins of the other listed computers (only there; `/ws` still takes only its own page).
+The screen shared is always the one of the computer the browser runs on.
+
 `stream.json` (example: `deploy/stream.example.json`) is created once. Funnel must be allowed for the
 machine in the tailnet policy (`funnel` node attribute) and the user must be Tailscale's operator.
 
