@@ -20,13 +20,18 @@ const FUNNEL_TEXT = Object.freeze({
   unmanaged: '',
 });
 
-const CLOSE_TEXT = Object.freeze({
-  4409: 'The broadcast moved to another ChoppyRemote page.',
-  4503: 'The broadcast service is not running on this computer.',
-  1001: 'The broadcast service stopped.',
-});
+function closeText(code, host) {
+  return (
+    {
+      4409: 'The broadcast moved to another ChoppyRemote page.',
+      4503: `The broadcast service is not running on ${host.name}.`,
+      1001: 'The broadcast service stopped.',
+    }[code] ?? null
+  );
+}
 
-export function createBroadcast({ notice, onLiveChange }) {
+// host: { name, origin, self }, the computer whose gateway runs Broadcast.
+export function createBroadcast({ notice, host, onLiveChange }) {
   const ui = {
     button: byId('btn-broadcast'),
     mark: byId('broadcast-mark'),
@@ -63,7 +68,7 @@ export function createBroadcast({ notice, onLiveChange }) {
   // ----- relay connection -----
 
   function socketUrl() {
-    return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/broadcast`;
+    return `${host.origin.replace(/^http/, 'ws')}/broadcast`;
   }
 
   function send(message) {
@@ -100,8 +105,8 @@ export function createBroadcast({ notice, onLiveChange }) {
         const wasLive = live();
         relay = null;
         endMedia();
-        if (!opened) reject(new Error(CLOSE_TEXT[event.code] ?? 'The broadcast service did not answer.'));
-        else if (wasLive) notice.show(CLOSE_TEXT[event.code] ?? 'The broadcast ended: the connection to the broadcast service dropped.', { sticky: true });
+        if (!opened) reject(new Error(closeText(event.code, host) ?? `The broadcast service on ${host.name} did not answer.`));
+        else if (wasLive) notice.show(closeText(event.code, host) ?? 'The broadcast ended: the connection to the broadcast service dropped.', { sticky: true });
         render();
       });
     });
@@ -422,6 +427,7 @@ export function createBroadcast({ notice, onLiveChange }) {
     ui.state.dataset.tone = tone;
     ui.stateText.textContent = text;
     ui.publicNote.textContent = funnel.state === 'error' ? `Tailscale Funnel: ${funnel.message}` : isLive ? `${trackLabel()}. ${FUNNEL_TEXT[funnel.state] ?? ''}`.trim() : '';
+    if (!isLive && !host.self && funnel.state !== 'error') ui.publicNote.textContent = `The watch link runs on ${host.name}.`;
     ui.publicNote.hidden = ui.publicNote.textContent === '';
 
     ui.start.hidden = isLive;

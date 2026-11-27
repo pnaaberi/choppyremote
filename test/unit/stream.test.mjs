@@ -413,6 +413,61 @@ describe('gateway /broadcast bridge', () => {
     assert.equal((await none.closed).code, 1006);
   });
 
+  test("another listed computer's page may use this Broadcast; an unlisted one may not", async () => {
+    const peer = 'https://mini.example.ts.net:3590';
+    const host = await gatewayFor({ broadcast: { socket: ownerSocket } });
+    await host.gateway.close();
+    const port = new URL(host.origin).port;
+    const self = { name: 'ChoppyMini', origin: host.origin, node: 'pc' };
+    const listed = createGateway({
+      config: validateConfig({
+        listen: { host: '127.0.0.1', port: Number(port) },
+        publicOrigin: host.origin,
+        vncSocket: join(directory, 'vnc.sock'),
+        allowedLogins: ['dev@example.test'],
+        allowedNodes: ['devbox'],
+        devIdentity: { login: 'dev@example.test', node: 'devbox' },
+        broadcast: { socket: ownerSocket },
+        computers: [self, { name: 'Mini', origin: peer, node: 'mini' }],
+      }),
+      publicDirectory,
+      version: 'test',
+      log: () => {},
+    });
+    await listed.listen();
+    try {
+      const url = `${host.origin.replace('http', 'ws')}/broadcast`;
+      const fromPeer = watch(new WebSocket(url, { origin: peer }));
+      assert.equal((await fromPeer.next((message) => message.type === 'state')).type, 'state');
+      fromPeer.socket.close();
+      await fromPeer.closed;
+      const stranger = watch(new WebSocket(url, { origin: 'https://other.example.ts.net:3590' }));
+      assert.equal((await stranger.closed).code, 1006);
+      const desktop = watch(new WebSocket(`${host.origin.replace('http', 'ws')}/ws`, { origin: peer }));
+      assert.equal((await desktop.closed).code, 1006, 'the desktop socket still takes only its own page');
+    } finally {
+      await listed.close();
+    }
+  });
+
+  test('a page learns which other computer runs Broadcast for it', () => {
+    const raw = {
+      listen: { host: '127.0.0.1', port: 3590 },
+      publicOrigin: 'https://mini.example.ts.net:3590',
+      vncSocket: '/run/user/1000/choppyremote/vnc.sock',
+      allowedLogins: ['owner@example.com'],
+      allowedNodes: ['laptop'],
+      computers: [
+        { name: 'ChoppyMini', origin: 'https://mini.example.ts.net:3590', node: 'mini' },
+        { name: 'ChoppyPC', origin: 'https://pc.example.ts.net:3590', node: 'pc', broadcast: true },
+      ],
+    };
+    assert.deepEqual(validateConfig(raw).computers.map((computer) => computer.broadcast), [false, true]);
+    const wrong = structuredClone(raw);
+    wrong.computers[1].broadcast = 'yes';
+    assert.throws(() => validateConfig(wrong), /broadcast must be true or false/);
+  });
+
   test('a stopped relay is reported with its own close code', async () => {
     const down = await gatewayFor({ broadcast: { socket: join(directory, 'missing.sock') } });
     const page = watch(new WebSocket(`${down.origin.replace('http', 'ws')}/broadcast`, { origin: down.origin }));

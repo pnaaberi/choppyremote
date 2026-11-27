@@ -43,7 +43,10 @@ export function pageSettings(config) {
     engine: config.engine,
     launcher: config.launcher,
     access: config.access,
-    computers: config.computers.map(({ name, origin, node }) => ({ name, origin, node, self: origin === config.publicOrigin })),
+    computers: config.computers.map(({ name, origin, node, broadcast }) => {
+      const self = origin === config.publicOrigin;
+      return { name, origin, node, self, broadcast: self ? config.broadcast !== null : broadcast };
+    }),
     broadcast: config.broadcast !== null,
   };
 }
@@ -58,7 +61,8 @@ function listFiles(directory) {
 export function securityHeaders(publicOrigin, peerOrigins = []) {
   const webSocketOrigin = publicOrigin.replace(/^http/, 'ws');
   // The chooser reads the peers' status; nothing else leaves this origin.
-  const peers = peerOrigins.length > 0 ? ` ${peerOrigins.join(' ')}` : '';
+  // Their /broadcast socket too, when a peer runs Broadcast for this page.
+  const peers = peerOrigins.length > 0 ? ` ${peerOrigins.map((origin) => `${origin} ${origin.replace(/^http/, 'ws')}`).join(' ')}` : '';
   return {
     'Content-Security-Policy': [
       "default-src 'none'",

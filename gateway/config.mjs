@@ -96,7 +96,11 @@ function validateComputers(raw, publicOrigin, machineName, isLocalTestOrigin) {
   const computers = raw.map((computer, index) => {
     const where = `computers[${index}]`;
     if (computer === null || typeof computer !== 'object') throw new ConfigError(`${where} must be an object`);
-    const { name, origin, node } = computer;
+    const { name, origin, node, broadcast = false } = computer;
+    // broadcast: that computer's gateway runs Broadcast, and this page may
+    // use it (the launcher's app window shows one computer's page while the
+    // broadcast relay runs on another).
+    if (typeof broadcast !== 'boolean') throw new ConfigError(`${where}.broadcast must be true or false`);
     if (typeof name !== 'string' || !NAME_PATTERN.test(name)) throw new ConfigError(`${where}.name must be a plain name`);
     if (typeof node !== 'string' || !COMMAND_WORD_PATTERN.test(node)) {
       throw new ConfigError(`${where}.node must be the computer's Tailscale device name`);
@@ -111,7 +115,7 @@ function validateComputers(raw, publicOrigin, machineName, isLocalTestOrigin) {
     if (url.protocol !== 'https:' && !(isLocalTestOrigin && LOCAL_TEST_HOSTNAMES.has(url.hostname))) {
       throw new ConfigError(`${where}.origin must use https`);
     }
-    return Object.freeze({ name, origin, node: node.toLowerCase() });
+    return Object.freeze({ name, origin, node: node.toLowerCase(), broadcast });
   });
   const self = computers.filter((computer) => computer.origin === publicOrigin);
   if (self.length !== 1) throw new ConfigError('computers must list this installation (publicOrigin) exactly once');

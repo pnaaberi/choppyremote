@@ -11,7 +11,7 @@ import { createPanel } from './panel.js';
 import { createPopovers } from './popovers.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { RemoteSession } from './session.js';
-import { LOCAL_ACCESS, SETTINGS } from './settings.js';
+import { BROADCAST_HOST, LOCAL_ACCESS } from './settings.js';
 import { createTouchKeyboard } from './touchkeyboard.js';
 import { createTouchpad } from './touchpad.js';
 import { createView } from './view.js';
@@ -76,10 +76,11 @@ popovers.register('btn-keys', 'pop-keys');
 popovers.register('btn-clipboard', 'pop-clipboard');
 popovers.register('btn-settings', 'pop-settings');
 
-// Broadcast exists only where the gateway has a broadcast relay configured.
-if (SETTINGS.broadcast) {
+// Broadcast exists where this gateway, or another listed computer's, has a
+// broadcast relay configured.
+if (BROADCAST_HOST) {
   byId('btn-broadcast').hidden = false;
-  createBroadcast({ notice });
+  createBroadcast({ notice, host: BROADCAST_HOST });
   popovers.register('btn-broadcast', 'pop-broadcast');
 }
 

@@ -44,6 +44,15 @@ function readSettings() {
 
 export const SETTINGS = readSettings();
 
+// Where the Broadcast button connects: this computer's gateway when it runs
+// Broadcast, otherwise the first other listed computer that does. Null: no
+// Broadcast button.
+export const BROADCAST_HOST = (() => {
+  if (SETTINGS.broadcast) return { name: SETTINGS.machine.name, origin: location.origin, self: true };
+  const peer = SETTINGS.computers.find((computer) => computer.broadcast === true && !computer.self);
+  return peer ? { name: peer.name, origin: peer.origin, self: false } : null;
+})();
+
 // True when this installation runs without Tailscale (gateway access "local").
 export const LOCAL_ACCESS = SETTINGS.access === 'local';
 

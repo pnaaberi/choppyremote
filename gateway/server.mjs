@@ -190,7 +190,10 @@ export function createGateway({ config, publicDirectory, version, whois, log = c
       refuseUpgrade(socket, 403, 'Forbidden');
       return;
     }
-    if (!access.checkOrigin(request)) {
+    // /broadcast also takes the pages of the other listed computers: the
+    // app window may show ChoppyMini's page while Broadcast runs here.
+    const originOk = access.checkOrigin(request) || (isBroadcast && peerOrigins.has(request.headers.origin));
+    if (!originOk) {
       log(`deny code=wrong-origin node=${decision.identity.node} path=${pathname} origin=${JSON.stringify(request.headers.origin ?? null)}`);
       refuseUpgrade(socket, 403, 'Forbidden');
       return;
