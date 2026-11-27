@@ -117,7 +117,7 @@ systemctl --user restart "$GATEWAY_UNIT"
 # The broadcast relay runs from the same release; restart it too when installed.
 if systemctl --user is-enabled --quiet choppyremote-stream.service 2>/dev/null; then
     systemctl --user restart choppyremote-stream.service
-    systemctl --user try-restart choppyremote-overlay.service
+    systemctl --user try-restart choppyremote-overlay.service 2>/dev/null || true
 fi
 # krfb is restarted only when its own unit or script changed: a restart drops
 # viewers, and until the permission is remembered KDE asks again at the screen.
