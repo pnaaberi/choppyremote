@@ -9,6 +9,12 @@ Type=simple
 # XWayland: a Wayland client cannot stay above other windows or let input
 # through by itself. DISPLAY and XAUTHORITY come from the session.
 Environment=QT_QPA_PLATFORM=xcb
+# KDE's Qt theme plugin wants to write a settings file (and shows a dialog
+# when it cannot); the overlay draws everything itself and needs no theme.
+UnsetEnvironment=QT_QPA_PLATFORMTHEME
+Environment=XDG_CONFIG_HOME=%t/choppyremote-overlay
+RuntimeDirectory=choppyremote-overlay
+RuntimeDirectoryMode=0700
 ExecStart=/usr/bin/python3 -I %h/services/web/choppyremote/current/overlay/choppyremote-overlay.py \
     --socket %t/choppyremote-broadcast/overlay.sock
 Restart=on-failure
