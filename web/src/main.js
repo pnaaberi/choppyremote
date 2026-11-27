@@ -11,7 +11,7 @@ import { createPanel } from './panel.js';
 import { createPopovers } from './popovers.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { RemoteSession } from './session.js';
-import { BROADCAST_HOST, LOCAL_ACCESS, MACHINE, SETTINGS } from './settings.js';
+import { BROADCAST_HOST, LOCAL_ACCESS } from './settings.js';
 import { createTouchKeyboard } from './touchkeyboard.js';
 import { createTouchpad } from './touchpad.js';
 import { createView } from './view.js';
@@ -27,7 +27,17 @@ const detailsList = byId('details');
 // The launcher's "Broadcast this computer" opens the page with this marker:
 // no desktop connection, straight to Broadcast. Read before windowing.js
 // tidies the address.
-const BROADCAST_ONLY = location.hash === '#app-broadcast';
+// Kept for this window (sessionStorage survives reloads), so a reload never
+// turns a broadcast window into a remote-control one.
+const BROADCAST_ONLY_FLAG = 'choppyremote.broadcast-only';
+const BROADCAST_ONLY = (() => {
+  try {
+    if (location.hash === '#app-broadcast') sessionStorage.setItem(BROADCAST_ONLY_FLAG, '1');
+    return sessionStorage.getItem(BROADCAST_ONLY_FLAG) === '1';
+  } catch {
+    return location.hash === '#app-broadcast';
+  }
+})();
 
 const prefs = loadPrefs();
 const notice = createNotice();
@@ -102,7 +112,9 @@ function openBroadcast() {
 // this is (in the app window on ChoppyPC: ChoppyPC).
 function nameThisDevice() {
   const device = computers.thisDevice();
-  broadcast?.setDeviceName(device?.name ?? (SETTINGS.computers.length === 0 ? MACHINE : null));
+  // Only a name a status answer confirmed: from another device the page's own
+  // computer is not the one whose screen would be shared.
+  broadcast?.setDeviceName(device?.name ?? null);
 }
 
 // ----- computers -----
@@ -240,10 +252,11 @@ if (handedPassword !== null) session.adoptPassword(handedPassword);
 // launcher's app window means the choice is already made.
 const choosing = computers.hasChoice && !openedToConnect && handedPassword === null && !windowing.isSeparateWindow;
 nameThisDevice();
-if (BROADCAST_ONLY && broadcast) {
-  // Broadcast only: show the chooser behind it, connect to nothing.
+if (BROADCAST_ONLY) {
+  // Broadcast only: show the chooser behind it, connect to nothing, ever.
   refreshComputers();
-  openBroadcast();
+  if (broadcast) openBroadcast();
+  else notice.show('Broadcast is not set up for this page. Nothing was connected.', { sticky: true });
 } else if (choosing) refreshComputers();
 else {
   // Learn this device's name for Broadcast without showing the chooser.

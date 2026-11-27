@@ -191,15 +191,25 @@ describe('Broadcast', () => {
     const before = stack.fakeVnc.sessionsStarted;
     await page.goto(`${stack.origin}/#app-broadcast`);
     await until(() => page.locator('#pop-broadcast').isVisible(), 'the Broadcast panel is open');
-    assert.equal(await page.locator('#bc-title').textContent(), 'Broadcast ChoppyMini');
+    // No computer list here, so the page cannot know which device this is.
+    assert.equal(await page.locator('#bc-title').textContent(), 'Broadcast');
     assert.match(await page.locator('#bc-intro').textContent(), /not remote control/);
     await page.locator('#bc-start').click();
     await until(async () => (await page.locator('#bc-state').getAttribute('data-tone')) === 'ok', 'live');
     await sleep(500);
     assert.equal(stack.fakeVnc.sessionsStarted, before, 'no desktop session was opened');
     assert.equal(await page.locator('#app').getAttribute('data-state'), 'idle');
+
     if (SHOTS) await page.screenshot({ path: join(root, 'test-results', 'broadcast-only.png') });
     await page.locator('#bc-stop').click();
+
+    // A reload stays a broadcast window, even with "Connect when this page opens" on.
+    await page.evaluate(() => localStorage.setItem('choppyremote.prefs.v1', JSON.stringify({ connectOnOpen: true })));
+    await page.reload();
+    await until(() => page.locator('#pop-broadcast').isVisible(), 'the Broadcast panel is open again');
+    await sleep(800);
+    assert.equal(stack.fakeVnc.sessionsStarted, before, 'still no desktop session after a reload');
+    assert.equal(await page.locator('#app').getAttribute('data-state'), 'idle', 'no connection attempt either');
     await context.close();
   });
 

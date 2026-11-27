@@ -4,6 +4,12 @@ Broadcast shows one screen or window, and the owner's microphone, to people **ou
 for example to show charts to a friend. They open a link in any browser, see the screen full size and
 hear the owner talk. They cannot control anything: there is no path from the watch page to the desktop.
 
+**Broadcasting needs no remote control.** It shares a screen of the computer the browser runs on.
+Sitting at ChoppyPC: open **ChoppyRemote Broadcast** from the application menu (or right-click
+ChoppyRemote → *Broadcast this computer*, or `choppyremote --broadcast`). That window opens straight to
+the Broadcast panel and never connects to a desktop, even after a reload. In the computer chooser, the
+row of the computer you are using says "This device" and offers **Broadcast**.
+
 The owner controls everything from the ChoppyRemote page: the **Broadcast** button (toolbar, next to
 Settings) opens a panel to start and stop, pick or change the screen or window, turn the microphone on
 and off, copy the link, replace it, stop new viewers joining, and remove anyone watching.
