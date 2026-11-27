@@ -281,6 +281,31 @@ describe('Broadcast', () => {
     await context.close();
   });
 
+  test('the page guides through the picker and explains a refusal', async () => {
+    const context = await owner.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(() => {
+      // First a picker that never answers, then one that refuses.
+      let calls = 0;
+      navigator.mediaDevices.getDisplayMedia = () => {
+        calls += 1;
+        return calls === 1 ? new Promise(() => {}) : Promise.reject(new DOMException('denied', 'NotAllowedError'));
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(`${stack.origin}/#app-broadcast`);
+    await until(() => page.locator('#pop-broadcast').isVisible(), 'the Broadcast panel is open');
+    await page.locator('#bc-start').click();
+    await until(() => page.locator('#bc-guide').isVisible(), 'the guide shows while the picker is open');
+    assert.match(await page.locator('#bc-state-text').textContent(), /choose a screen/);
+    if (SHOTS) await page.screenshot({ path: join(root, 'test-results', 'broadcast-guide.png') });
+    await page.locator('#bc-guide-cancel').click();
+    assert.equal(await page.locator('#bc-guide').isVisible(), false);
+    await page.locator('#bc-start').click();
+    await until(() => page.locator('#notice').isVisible(), 'a refusal is explained');
+    assert.match(await page.locator('#notice-text').textContent(), /refused/);
+    await context.close();
+  });
+
   test('a link without its secret explains itself', async () => {
     const context = await viewers.firefox.newContext();
     const watch = await context.newPage();

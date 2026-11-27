@@ -268,6 +268,15 @@
         </p>
         <p class="field-help" id="bc-public" hidden></p>
         <p class="field-help" id="bc-pick-hint">The picker opens next. Choose a whole screen of this computer, not the ChoppyRemote window: that one shows a remote desktop.</p>
+        <div class="broadcast-guide" id="bc-guide" role="status" hidden>
+          <p class="broadcast-guide-title" id="bc-guide-title">Choose what to share</p>
+          <ol class="broadcast-guide-steps">
+            <li>Firefox may ask first: <em>Allow to see your screen?</em> It appears under the address bar. Press <strong>Allow</strong>.</li>
+            <li>KDE then opens <em>Screen sharing</em>. Pick a whole screen and press <strong>Share</strong>.</li>
+          </ol>
+          <p class="field-help" id="bc-guide-late" hidden>No dialog after a few seconds? It may be behind this window: check the taskbar. In an older ChoppyRemote app window Firefox's question cannot show at all: close it and open <strong>ChoppyRemote Broadcast</strong> from the application menu, or open this page in normal Firefox.</p>
+          <button type="button" class="button" id="bc-guide-cancel">Cancel</button>
+        </div>
         <!-- What viewers see, so a wrong pick is noticed at once. -->
         <video class="broadcast-preview" id="bc-preview" muted playsinline autoplay disablepictureinpicture hidden></video>
         <p class="field-error" id="bc-warning" hidden></p>
@@ -281,6 +290,7 @@
         </div>
         <p class="field-help" id="bc-pause-help" hidden>Paused: nothing of your screen is sent. Viewers see a black screen saying the broadcaster has paused the screen sharing, and still hear the microphone.</p>
 
+        <div id="bc-notice-box" hidden>
         <label class="field-label" for="bc-notice">Message to viewers</label>
         <input class="input" id="bc-notice" maxlength="200" placeholder="For example: Back in 5 minutes" spellcheck="true" autocomplete="off">
         <div class="button-row">
@@ -288,6 +298,7 @@
           <button type="button" class="button" id="bc-notice-clear" disabled>Clear</button>
         </div>
         <p class="field-help" id="bc-notice-shown" hidden></p>
+        </div>
 
         <label class="choice">
           <input type="checkbox" id="bc-mic">

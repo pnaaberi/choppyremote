@@ -11,6 +11,26 @@ import { byId, el, writeClipboard } from './dom.js';
 
 const VIDEO_BITRATE = 8_000_000; // charts are mostly still; text stays sharp
 const VIDEO_FRAME_RATE = 30;
+const PICKER_LATE_MS = 5000; // no answer from the picker by then: say where to look
+
+// What the page says when the browser refuses the screen. Silence here
+// looked like a broken button.
+function pickerError(error) {
+  switch (error?.name) {
+    case 'AbortError':
+      return 'The screen picker was closed without choosing. Press Start broadcast to try again.';
+    case 'NotAllowedError':
+      return (
+        'Screen sharing was refused. If you did not refuse it, the browser blocked it for this page: ' +
+        'in normal Firefox, click the screen icon left of the address and remove the block, then try again.'
+      );
+    case 'NotFoundError':
+    case 'NotReadableError':
+      return 'No screen could be captured. Is the desktop session running, and is screen sharing allowed in KDE?';
+    default:
+      return error?.message ? `The broadcast could not start: ${error.message}` : 'The broadcast could not start.';
+  }
+}
 
 const FUNNEL_TEXT = Object.freeze({
   starting: 'Opening the public address…',
@@ -35,6 +55,9 @@ export function createBroadcast({ notice, host, onLiveChange }) {
   let deviceName = null; // the computer this browser runs on, when known
   const ui = {
     title: byId('bc-title'),
+    guide: byId('bc-guide'),
+    guideLate: byId('bc-guide-late'),
+    guideCancel: byId('bc-guide-cancel'),
     liveControls: byId('bc-live-controls'),
     pause: byId('bc-pause'),
     pauseHelp: byId('bc-pause-help'),
@@ -42,6 +65,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     noticeSend: byId('bc-notice-send'),
     noticeClear: byId('bc-notice-clear'),
     noticeShown: byId('bc-notice-shown'),
+    noticeBox: byId('bc-notice-box'),
     pickHint: byId('bc-pick-hint'),
     preview: byId('bc-preview'),
     warning: byId('bc-warning'),
@@ -356,14 +380,32 @@ export function createBroadcast({ notice, host, onLiveChange }) {
 
   // ----- owner actions -----
 
+  let pickerTimer = 0;
+  function showGuide(on) {
+    clearTimeout(pickerTimer);
+    ui.guide.hidden = !on;
+    ui.guideLate.hidden = true;
+    if (on) pickerTimer = setTimeout(() => (ui.guideLate.hidden = false), PICKER_LATE_MS);
+    render();
+  }
+  // A browser cannot cancel its own picker; Cancel just stops waiting for it.
+  ui.guideCancel.addEventListener('click', () => {
+    generation += 1;
+    showGuide(false);
+    busy = false;
+    render();
+  });
+
   async function startBroadcast() {
     if (busy) return;
     busy = true;
     render();
+    showGuide(true);
+    const mine = generation;
     try {
       // Ask for the screen first: browsers allow it only right after a click.
-      const mine = generation;
       const captured = await captureScreen();
+      showGuide(false);
       if (mine !== generation) {
         for (const track of captured.getTracks()) track.stop();
         return;
@@ -372,10 +414,10 @@ export function createBroadcast({ notice, host, onLiveChange }) {
       await connect();
       send({ type: 'start' });
     } catch (error) {
+      if (mine !== generation) return; // cancelled while the picker was open
+      showGuide(false);
       endMedia();
-      if (error?.name !== 'NotAllowedError' && error?.name !== 'AbortError') {
-        notice.show(error?.message ?? 'The broadcast could not start.');
-      }
+      notice.show(pickerError(error), { sticky: true });
     } finally {
       busy = false;
       render();
@@ -385,9 +427,11 @@ export function createBroadcast({ notice, host, onLiveChange }) {
   async function changeScreen() {
     if (!live() || busy) return;
     busy = true;
+    showGuide(true);
     try {
       const mine = generation;
       const next = await captureScreen();
+      showGuide(false);
       if (mine !== generation || !screen) {
         // Stopped while the picker was open: drop the new capture.
         for (const track of next.getTracks()) track.stop();
@@ -400,6 +444,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
       for (const old of previous.getTracks()) old.stop();
     } catch {
       // Cancelled in the picker: keep sharing what was shared.
+      showGuide(false);
     } finally {
       busy = false;
       render();
@@ -495,7 +540,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     let text = 'Off';
     if (busy && !isLive) {
       tone = 'busy';
-      text = 'Starting…';
+      text = ui.guide.hidden ? 'Starting…' : 'Waiting for you to choose a screen…';
     } else if (isLive && funnel.state === 'error') {
       tone = 'danger';
       text = 'Live, but the public address failed';
@@ -522,6 +567,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     ui.warning.hidden = warning === '';
 
     ui.liveControls.hidden = !isLive;
+    ui.noticeBox.hidden = !isLive;
     ui.pause.textContent = paused ? 'Resume screen' : 'Pause screen';
     ui.pause.setAttribute('aria-pressed', String(paused));
     ui.pauseHelp.hidden = !(isLive && paused);

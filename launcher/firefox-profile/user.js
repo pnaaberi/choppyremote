@@ -30,3 +30,11 @@ user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
 user_pref("datareporting.healthreport.uploadEnabled", false);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("app.shield.optoutstudies.enabled", false);
+
+// Broadcast: the app window hides Firefox's toolbar, and Firefox anchors its
+// "share your screen / microphone?" prompt to that toolbar, so the prompt was
+// invisible and nothing happened. This profile only ever opens the owner's
+// ChoppyRemote pages, so Firefox's own prompt is skipped here. KDE's
+// screen-sharing dialog still asks which screen, and the page asks for the
+// microphone only when the owner ticks it.
+user_pref("media.navigator.permission.disabled", true);
