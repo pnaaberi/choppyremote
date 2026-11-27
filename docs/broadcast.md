@@ -19,21 +19,30 @@ Owner's browser (ChoppyRemote page)                 Viewer's browser (anywhere)
       │ tailnet, identity + Origin checked by the gateway      │ /live WebSocket: join with the
       ▼                                                        │ link's secret, then offer/answer/ICE
   gateway ── unix socket ──▶ broadcast relay (choppyremote-stream.service)
-                              owner socket  %t/choppyremote-broadcast/owner.sock
-                              public        127.0.0.1:3591 ◀── Tailscale Funnel :10000, only while live
+                              owner socket   %t/choppyremote-broadcast/owner.sock
+                              public socket  %t/choppyremote-broadcast/public.sock ◀── Funnel :10000, only while live
 ```
 
-- **The relay is its own process** (`stream/`, built to `dist/stream.mjs`). It never opens the VNC
-  socket, has no setting that could name it, and its unit cannot see `%t/choppyremote`. The gateway
+- **The relay is its own process** (`stream/`, built to `dist/stream.mjs`), boxed in because it faces
+  the internet: no network of its own (`PrivateNetwork=yes`, unix sockets only, which is why Funnel
+  proxies to a unix socket), of the home directory only its release and `stream.json`, of
+  `/run/user/UID` only its own socket directory (no session bus, systemd manager, Wayland, PipeWire or
+  VNC socket), and a system-call filter. It never opens the VNC socket and has no setting that could
+  name it. The gateway
   keeps every rule it had; `/broadcast` passes the same identity and Origin checks as `/ws` and is
-  bridged, text messages only, to the relay's owner socket.
+  bridged, text messages only, to the relay's owner socket. A page that stops answering pings for
+  25 seconds (a laptop asleep) is cut off, which ends the broadcast.
 - **Media does not pass through the relay.** The owner's browser sends to each viewer directly over
   WebRTC. The relay forwards only signalling (offer, answer, ICE candidates), checks their shape and
   size, and tags them with the viewer they belong to. A viewer may send only `join`, `answer` and `ice`;
   anything else closes its connection.
 - **Funnel is on only while a broadcast runs.** Start runs `tailscale funnel --bg --yes --https=10000
-  http://127.0.0.1:3591`; Stop, the owner page closing, or the relay starting or stopping runs
-  `tailscale funnel --https=10000 off`. No other Serve or Funnel route is touched.
+  unix:%t/choppyremote-broadcast/public.sock`; Stop, the owner page closing or going silent, or the
+  relay starting or stopping runs `tailscale funnel --https=10000 off`. A failed "off" is retried every
+  30 seconds until it works. No other Serve or Funnel route is touched.
+- **Viewers do not learn private addresses.** The owner page sends viewers no host candidates (LAN
+  and tailnet addresses) and blanks the local address inside the public (STUN) ones.
+- **Remove** disconnects someone, but the link still works for them; **New link** keeps them out.
 - **The link** is `https://HOST:10000/#SECRET` (144 random bits). The secret is in the fragment, so
   browsers never send it in a request line, a referrer or a log; the watch page sends it inside the
   socket. It stays the same across Stop and Start until **New link** (which removes everyone) or a

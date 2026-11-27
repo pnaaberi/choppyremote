@@ -314,14 +314,27 @@ export function createGateway({ config, publicDirectory, version, whois, log = c
     const early = [];
     let opened = false;
     let finished = false;
+    // A page that went away without closing (a laptop asleep, Wi-Fi gone)
+    // must end the broadcast, so Funnel does not stay on for nobody.
+    let alive = true;
+    const keepalive = setInterval(() => {
+      if (!alive) return finish(1001, 'owner-unresponsive');
+      alive = false;
+      page.ping();
+    }, KEEPALIVE_INTERVAL_MS);
+    page.on('pong', () => {
+      alive = true;
+    });
 
     function finish(code, reason) {
       if (finished) return;
       finished = true;
+      clearInterval(keepalive);
       broadcastLinks.delete(link);
-      if (page.readyState === WebSocket.OPEN || page.readyState === WebSocket.CONNECTING) page.close(code, reason);
+      if (reason === 'owner-unresponsive') page.terminate();
+      else if (page.readyState === WebSocket.OPEN || page.readyState === WebSocket.CONNECTING) page.close(code, reason);
       if (relay.readyState === WebSocket.OPEN || relay.readyState === WebSocket.CONNECTING) relay.terminate();
-      log(`broadcast-close node=${identity.node} code=${code}`);
+      log(`broadcast-close node=${identity.node} code=${code} reason=${reason}`);
     }
 
     // Only text messages pass; the protocol is JSON both ways.

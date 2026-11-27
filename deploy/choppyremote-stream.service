@@ -11,21 +11,38 @@ ExecStart=/usr/bin/node --max-old-space-size=64 \
     --config %h/.config/choppyremote/stream.json
 Restart=on-failure
 RestartSec=3
-# The owner socket the gateway connects to: %t/choppyremote-broadcast/owner.sock
+# Both sockets live here: owner.sock (the gateway connects) and public.sock
+# (Tailscale Funnel proxies to it while a broadcast runs).
 RuntimeDirectory=choppyremote-broadcast
 RuntimeDirectoryMode=0700
 UMask=0077
-NoNewPrivileges=true
-PrivateDevices=true
-PrivateTmp=true
-ProtectHome=read-only
+
+# The relay is reachable from the internet, so it is boxed in as far as it
+# can be while still running `tailscale funnel`:
+# - no network of its own: no loopback services, no abstract X11 socket;
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+# - of the home directory only the release and its own configuration;
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/services/web/choppyremote %h/.config/choppyremote/stream.json
+# - of the user's runtime directory only its own sockets: no session bus, no
+#   systemd manager, no Wayland or PipeWire, no VNC socket.
+TemporaryFileSystem=%t:ro
+BindPaths=%t/choppyremote-broadcast
 ProtectSystem=strict
-# The relay has nothing to do with the desktop: it cannot even see the VNC socket.
-InaccessiblePaths=-%t/choppyremote
-# AF_INET for the loopback listener; AF_UNIX for the owner socket and for
-# `tailscale funnel` talking to tailscaled.
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
 RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
 MemoryMax=192M
 
 [Install]

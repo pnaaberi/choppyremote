@@ -24,11 +24,12 @@ STREAM_UNIT=choppyremote-stream.service
 GATEWAY_UNIT=choppyremote-gateway.service
 STREAM_CONFIG="$HOME/.config/choppyremote/stream.json"
 FUNNEL_PORT=10000
-RELAY_PORT=3591
-owner_socket="/run/user/$(id -u)/choppyremote-broadcast/owner.sock"
+runtime="/run/user/$(id -u)/choppyremote-broadcast"
+owner_socket="$runtime/owner.sock"
+public_socket="$runtime/public.sock"
 
 set_gateway_broadcast() {
-    cp -p "$CONFIG" "$CONFIG.bak-broadcast"
+    [ -f "$CONFIG.bak-broadcast" ] || cp -p "$CONFIG" "$CONFIG.bak-broadcast"
     python3 - "$CONFIG" "$1" <<'PY'
 import json, sys
 path, socket = sys.argv[1:3]
@@ -59,27 +60,28 @@ fi
 node=$(node_path) || fail "Node 22 or newer is needed"
 
 # The Funnel port must be free or already the relay's.
-if tailscale serve status --json 2>/dev/null | python3 -c '
+serve_status=$(tailscale serve status --json 2>/dev/null) || fail "cannot read 'tailscale serve status'; is tailscaled running and this user its operator?"
+printf '%s' "$serve_status" | python3 -c '
 import json, sys
 port, target = sys.argv[1], sys.argv[2]
-status = json.load(sys.stdin) or {}
-for host, web in (status.get("Web") or {}).items():
-    if host.endswith(":" + port):
-        proxies = [h.get("Proxy") for h in (web.get("Handlers") or {}).values()]
-        sys.exit(0 if proxies == [target] else 1)
-sys.exit(0)
-' "$FUNNEL_PORT" "http://127.0.0.1:$RELAY_PORT"; then :; else
-    fail "Tailscale port $FUNNEL_PORT already serves something else; Broadcast needs it"
-fi
+status = json.loads(sys.stdin.read() or "{}") or {}
+if port in {str(p) for p in (status.get("TCP") or {})}:
+    for host, web in (status.get("Web") or {}).items():
+        if host.endswith(":" + port):
+            proxies = [h.get("Proxy") for h in (web.get("Handlers") or {}).values()]
+            sys.exit(0 if proxies == [target] else 1)
+    sys.exit(1)
+' "$FUNNEL_PORT" "unix:$public_socket" || fail "Tailscale port $FUNNEL_PORT already serves something else; Broadcast needs it"
+
 
 if [ ! -f "$STREAM_CONFIG" ]; then
     dns=$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
     umask 077
-    python3 - "$STREAM_CONFIG" "https://$dns:$FUNNEL_PORT" "$owner_socket" "$RELAY_PORT" "$FUNNEL_PORT" <<'PY'
+    python3 - "$STREAM_CONFIG" "https://$dns:$FUNNEL_PORT" "$owner_socket" "$public_socket" "$FUNNEL_PORT" <<'PY'
 import json, sys
-path, origin, socket, relay_port, funnel_port = sys.argv[1:6]
+path, origin, socket, public_socket, funnel_port = sys.argv[1:6]
 config = {
-    "listen": {"host": "127.0.0.1", "port": int(relay_port)},
+    "listen": {"socket": public_socket},
     "publicOrigin": origin,
     "ownerSocket": socket,
     "funnel": {"port": int(funnel_port)},
@@ -106,10 +108,10 @@ fi
 systemctl --user restart "$GATEWAY_UNIT"
 
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    curl -fsS --max-time 2 "http://127.0.0.1:$RELAY_PORT/healthz" >/dev/null 2>&1 && break
+    curl -fsS --max-time 2 --unix-socket "$public_socket" http://relay/healthz >/dev/null 2>&1 && break
     sleep 0.5
 done
-curl -fsS --max-time 5 "http://127.0.0.1:$RELAY_PORT/healthz" || fail "the relay did not start; see: journalctl --user -u $STREAM_UNIT -n 30"
+curl -fsS --max-time 5 --unix-socket "$public_socket" http://relay/healthz || fail "the relay did not start; see: journalctl --user -u $STREAM_UNIT -n 30"
 echo
 wait_for_gateway || fail "the gateway did not start; see: journalctl --user -u $GATEWAY_UNIT -n 30"
 say "Broadcast is ready. Open ChoppyRemote and use the Broadcast button in the toolbar."

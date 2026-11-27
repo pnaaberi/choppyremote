@@ -50,12 +50,23 @@ export function validateStreamConfig(raw) {
     throw new ConfigError('configuration must be a JSON object');
   }
 
+  // The public side: a unix socket (production: Funnel proxies to it and the
+  // relay runs without any network of its own), or a loopback port (tests).
   const listen = raw.listen ?? {};
-  if (!LOOPBACK_HOSTS.has(listen.host)) {
-    throw new ConfigError('listen.host must be 127.0.0.1 or ::1; Funnel reaches the relay through loopback');
-  }
-  if (!Number.isInteger(listen.port) || listen.port < 0 || listen.port > 65535) {
-    throw new ConfigError('listen.port must be a TCP port number');
+  let publicListen;
+  if (listen.socket !== undefined) {
+    if (typeof listen.socket !== 'string' || !isAbsolute(listen.socket)) {
+      throw new ConfigError('listen.socket must be an absolute path');
+    }
+    publicListen = Object.freeze({ socket: listen.socket });
+  } else {
+    if (!LOOPBACK_HOSTS.has(listen.host)) {
+      throw new ConfigError('listen.host must be 127.0.0.1 or ::1; Funnel reaches the relay through loopback');
+    }
+    if (!Number.isInteger(listen.port) || listen.port < 0 || listen.port > 65535) {
+      throw new ConfigError('listen.port must be a TCP port number');
+    }
+    publicListen = Object.freeze({ host: listen.host, port: listen.port });
   }
 
   let origin;
@@ -75,6 +86,7 @@ export function validateStreamConfig(raw) {
   if (typeof raw.ownerSocket !== 'string' || !isAbsolute(raw.ownerSocket)) {
     throw new ConfigError('ownerSocket must be an absolute path for the unix socket the gateway connects to');
   }
+  if (raw.ownerSocket === publicListen.socket) throw new ConfigError('ownerSocket and listen.socket must differ');
 
   // funnel: { port } turns Tailscale Funnel on for exactly that port while a
   // broadcast runs, and off again when it stops. Absent: nothing is managed
@@ -94,18 +106,24 @@ export function validateStreamConfig(raw) {
     throw new ConfigError('maxViewers must be an integer from 1 to 20 (every viewer is a separate upload from the owner)');
   }
 
+  // Host candidates carry the owner's LAN and tailnet addresses. Viewers are
+  // on the internet and do not need them; tests on one machine do.
+  const shareHostCandidates = raw.shareHostCandidates ?? false;
+  if (typeof shareHostCandidates !== 'boolean') throw new ConfigError('shareHostCandidates must be true or false');
+
   const tailscaleCommand = raw.tailscaleCommand ?? DEFAULTS.tailscaleCommand;
   if (typeof tailscaleCommand !== 'string' || tailscaleCommand === '') {
     throw new ConfigError('tailscaleCommand must be a command name or path');
   }
 
   return Object.freeze({
-    listen: Object.freeze({ host: listen.host, port: listen.port }),
+    listen: publicListen,
     publicOrigin: origin.origin,
     ownerSocket: raw.ownerSocket,
     funnel,
     maxViewers,
     iceServers: validateIceServers(raw.iceServers ?? DEFAULTS.iceServers),
+    shareHostCandidates,
     tailscaleCommand,
   });
 }

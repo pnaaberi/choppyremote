@@ -35,7 +35,7 @@ async function main() {
   const relay = createStreamServer({ config, publicDirectory: resolve(values.public), version });
   const address = await relay.listen();
   console.log(
-    `listening address=${address.address}:${address.port} owner_socket=${config.ownerSocket} ` +
+    `listening address=${address.address}${address.port ? `:${address.port}` : ''} owner_socket=${config.ownerSocket} ` +
       `origin=${config.publicOrigin} funnel=${config.funnel ? config.funnel.port : 'unmanaged'} version=${version}`,
   );
 

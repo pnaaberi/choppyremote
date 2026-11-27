@@ -54,6 +54,8 @@ export function createBroadcast({ notice, onLiveChange }) {
   let mic = null; // MediaStream from getUserMedia, while the microphone is on
   let meter = null; // { context, frame }
   let busy = false;
+  let micPending = false; // getUserMedia is waiting for the browser's answer
+  let generation = 0; // bumped by every stop, so late picker answers are dropped
   const peers = new Map(); // viewer id → { pc, chain, video, audio, state }
 
   const live = () => relay?.live === true && screen !== null;
@@ -109,6 +111,8 @@ export function createBroadcast({ notice, onLiveChange }) {
     switch (message.type) {
       case 'state':
         relay = message;
+        // The microphone opens once the broadcast is really live.
+        if (live() && ui.mic.checked && !mic && !micPending) setMicrophone(true);
         // Viewers the relay no longer lists are gone.
         for (const id of peers.keys()) {
           if (!message.viewers.some((viewer) => viewer.id === id)) closePeer(id);
@@ -159,7 +163,9 @@ export function createBroadcast({ notice, onLiveChange }) {
     peers.set(id, peer);
 
     pc.addEventListener('icecandidate', (event) => {
-      send({ type: 'ice', viewer: id, candidate: event.candidate ? event.candidate.toJSON() : null });
+      if (!event.candidate) return send({ type: 'ice', viewer: id, candidate: null });
+      const candidate = publicCandidate(event.candidate.toJSON());
+      if (candidate) send({ type: 'ice', viewer: id, candidate });
     });
     pc.addEventListener('connectionstatechange', () => {
       peer.state = pc.connectionState;
@@ -169,6 +175,16 @@ export function createBroadcast({ notice, onLiveChange }) {
       await pc.setLocalDescription(await pc.createOffer());
       send({ type: 'offer', viewer: id, sdp: pc.localDescription.sdp });
     });
+  }
+
+  // Viewers are on the internet: they need the public address STUN found,
+  // not this computer's LAN or tailnet addresses. Host candidates are left
+  // out, and a server-reflexive candidate's "raddr" (the local address
+  // behind it) is blanked. Tests on one machine turn host candidates on.
+  function publicCandidate(json) {
+    const text = json.candidate ?? '';
+    if (/ typ host( |$)/.test(text) && !relay?.shareHostCandidates) return null;
+    return { ...json, candidate: text.replace(/ raddr \S+ rport \d+/, ' raddr 0.0.0.0 rport 0') };
   }
 
   function closePeer(id) {
@@ -201,21 +217,35 @@ export function createBroadcast({ notice, onLiveChange }) {
   }
 
   async function setMicrophone(on) {
+    if (micPending) return;
     if (on && !mic) {
+      let opened;
+      micPending = true;
+      render();
       try {
-        mic = await navigator.mediaDevices.getUserMedia({
+        opened = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: false,
         });
       } catch (error) {
-        mic = null;
+        micPending = false;
         ui.mic.checked = false;
         ui.micHelp.textContent =
           error?.name === 'NotAllowedError'
             ? 'The browser did not allow the microphone. Allow it for this page and try again.'
             : 'No microphone could be opened.';
+        render();
         return;
       }
+      micPending = false;
+      // Unticked, or the broadcast stopped, while the browser was asking:
+      // never send a microphone nobody wants on.
+      if (!ui.mic.checked || !live()) {
+        for (const track of opened.getTracks()) track.stop();
+        render();
+        return;
+      }
+      mic = opened;
       startMeter();
     }
     if (!on && mic) {
@@ -259,6 +289,7 @@ export function createBroadcast({ notice, onLiveChange }) {
   // Stops everything this page captured. The microphone checkbox keeps its
   // place, so the next broadcast starts with the same choice.
   function endMedia() {
+    generation += 1;
     for (const id of [...peers.keys()]) closePeer(id);
     for (const track of screen?.getTracks() ?? []) track.stop();
     screen = null;
@@ -275,9 +306,14 @@ export function createBroadcast({ notice, onLiveChange }) {
     render();
     try {
       // Ask for the screen first: browsers allow it only right after a click.
-      screen = await captureScreen();
+      const mine = generation;
+      const captured = await captureScreen();
+      if (mine !== generation) {
+        for (const track of captured.getTracks()) track.stop();
+        return;
+      }
+      screen = captured;
       await connect();
-      if (ui.mic.checked && !mic) await setMicrophone(true);
       send({ type: 'start' });
     } catch (error) {
       endMedia();
@@ -294,7 +330,13 @@ export function createBroadcast({ notice, onLiveChange }) {
     if (!live() || busy) return;
     busy = true;
     try {
+      const mine = generation;
       const next = await captureScreen();
+      if (mine !== generation || !screen) {
+        // Stopped while the picker was open: drop the new capture.
+        for (const track of next.getTracks()) track.stop();
+        return;
+      }
       const previous = screen;
       screen = next;
       const [track] = next.getVideoTracks();
@@ -387,8 +429,10 @@ export function createBroadcast({ notice, onLiveChange }) {
     ui.change.hidden = !isLive;
     ui.stop.hidden = !isLive;
 
-    ui.mic.disabled = busy;
-    ui.micHelp.textContent = mic
+    ui.mic.disabled = busy || micPending;
+    ui.micHelp.textContent = micPending
+      ? 'Waiting for the browser to allow the microphone…'
+      : mic
       ? 'Viewers hear you. Turn off to mute.'
       : isLive
         ? 'Off. Viewers hear nothing.'

@@ -67,6 +67,14 @@ describe('relay configuration', () => {
     assert.throws(() => validateConfig({ ...gateway, broadcast: { socket: gateway.vncSocket } }));
   });
 
+  test('the public side can be a unix socket, never the owner socket', () => {
+    const config = validateStreamConfig({ ...BASE, listen: { socket: '/run/user/1000/choppyremote-broadcast/public.sock' } });
+    assert.equal(config.listen.socket, '/run/user/1000/choppyremote-broadcast/public.sock');
+    assert.equal(config.shareHostCandidates, false);
+    assert.throws(() => validateStreamConfig({ ...BASE, listen: { socket: 'public.sock' } }), ConfigError);
+    assert.throws(() => validateStreamConfig({ ...BASE, listen: { socket: BASE.ownerSocket } }), ConfigError);
+  });
+
   test('viewer names are short plain text', () => {
     assert.equal(cleanName('  Ann\u0000‮  Smith\n', 'x'), 'Ann Smith');
     assert.equal(cleanName('a'.repeat(100), 'x').length, 40);
@@ -410,5 +418,50 @@ describe('gateway /broadcast bridge', () => {
     const page = watch(new WebSocket(`${down.origin.replace('http', 'ws')}/broadcast`, { origin: down.origin }));
     assert.equal((await page.closed).code, 4503);
     await down.gateway.close();
+  });
+});
+
+describe('relay on a unix socket', () => {
+  test('Funnel is pointed at the socket, and wrong links run out', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cmr-stream-unix-'));
+    mkdirSync(join(directory, 'public'));
+    writeFileSync(join(directory, 'public', 'index.html'), '<!doctype html>');
+    const publicSocket = join(directory, 'public.sock');
+    const commands = [];
+    const origin = 'https://pc.example.ts.net:10000';
+    const relay = createStreamServer({
+      config: validateStreamConfig({ listen: { socket: publicSocket }, publicOrigin: origin, ownerSocket: join(directory, 'owner.sock'), funnel: { port: 10000 } }),
+      publicDirectory: join(directory, 'public'),
+      version: 'test',
+      log: () => {},
+      runCommand: async (command, args) => (commands.push(args.join(' ')), { ok: true, output: '' }),
+    });
+    await relay.listen();
+    try {
+      const owner = watch(new WebSocket(`ws+unix://${join(directory, 'owner.sock')}:/owner`));
+      await owner.next((message) => message.type === 'state');
+      owner.send({ type: 'start' });
+      const live = await owner.next((message) => message.type === 'state' && message.live);
+      await sleep(20);
+      assert.ok(commands.includes(`funnel --bg --yes --https=10000 unix:${publicSocket}`));
+
+      const codes = [];
+      for (let i = 0; i < 31; i += 1) {
+        const guess = watch(new WebSocket(`ws+unix://${publicSocket}:/live`, { origin }));
+        await guess.open;
+        guess.send({ type: 'join', token: `wrong-guess-${i}-xxxxxxxxxxxx` });
+        codes.push((await guess.closed).code);
+      }
+      assert.equal(codes[0], VIEWER_CLOSE.badLink);
+      assert.equal(codes.at(-1), VIEWER_CLOSE.tooManyTries);
+      const right = watch(new WebSocket(`ws+unix://${publicSocket}:/live`, { origin }));
+      await right.open;
+      right.send({ type: 'join', token: new URL(live.link).hash.slice(1) });
+      assert.equal((await right.closed).code, VIEWER_CLOSE.tooManyTries, 'even the right link waits once guesses ran out');
+      owner.socket.close();
+    } finally {
+      await relay.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

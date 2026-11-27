@@ -72,7 +72,7 @@ async function until(check, message, timeoutMs = 10_000) {
 async function startRelay(ownerSocket) {
   const make = (port, publicOrigin) =>
     createStreamServer({
-      config: validateStreamConfig({ listen: { host: '127.0.0.1', port }, publicOrigin, ownerSocket, iceServers: [] }),
+      config: validateStreamConfig({ listen: { host: '127.0.0.1', port }, publicOrigin, ownerSocket, iceServers: [], shareHostCandidates: true }),
       publicDirectory: join(root, 'dist', 'stream-public'),
       version: 'test',
       log: () => {},
@@ -126,6 +126,8 @@ describe('Broadcast', () => {
     await page.locator('#bc-start').click();
     await until(async () => (await page.locator('#bc-state').getAttribute('data-tone')) === 'ok', 'owner page shows live');
     assert.equal(await page.locator('#broadcast-mark').isVisible(), true, 'the toolbar shows a live mark');
+    await until(() => page.locator('#bc-level').isVisible(), 'the microphone is on, with its level meter');
+    assert.match(await page.locator('#bc-state-text').textContent(), /microphone on/);
     const link = await page.locator('#bc-link').inputValue();
     assert.match(link, /^http:\/\/localhost:\d+\/#[A-Za-z0-9_-]{24}$/);
     if (SHOTS) await page.screenshot({ path: join(root, 'test-results', 'broadcast-owner.png') });

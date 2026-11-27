@@ -66,13 +66,32 @@ function send(message) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
 
+function setSound(on) {
+  video.muted = !on;
+  soundButton.setAttribute('aria-pressed', String(on));
+  soundButton.textContent = on ? 'Sound on' : 'Tap for sound';
+}
+
+// Plays with sound when the browser allows it. If it refuses (iPhone Safari
+// can, because the picture arrives seconds after the Watch click), play
+// muted rather than show nothing, and offer the sound button.
+function startPlayback() {
+  video.play().catch(() => {
+    setSound(false);
+    video.play().catch(() => {});
+  });
+}
+
 function createPeer(iceServers) {
   const connection = new RTCPeerConnection({ iceServers });
-  const remote = new MediaStream();
-  video.srcObject = remote;
   connection.addEventListener('track', (event) => {
-    remote.addTrack(event.track);
-    video.play().catch(() => {});
+    const [stream] = event.streams;
+    if (stream && video.srcObject !== stream) video.srcObject = stream;
+    else if (!stream) {
+      if (!(video.srcObject instanceof MediaStream)) video.srcObject = new MediaStream();
+      video.srcObject.addTrack(event.track);
+    }
+    startPlayback();
   });
   connection.addEventListener('icecandidate', (event) => {
     if (event.candidate) send({ type: 'ice', candidate: event.candidate.toJSON() });
@@ -158,31 +177,34 @@ joinForm.addEventListener('submit', (event) => {
     // private window: the name is simply not remembered
   }
   // This click is what lets the browser play sound.
-  video.muted = false;
-  soundButton.setAttribute('aria-pressed', 'true');
-  soundButton.textContent = 'Sound on';
+  setSound(true);
   video.play().catch(() => {});
   connect();
 });
 
 retryButton.addEventListener('click', () => {
-  video.muted = soundButton.getAttribute('aria-pressed') !== 'true';
+  setSound(true); // a click again, so sound is allowed
   connect();
 });
 
 soundButton.addEventListener('click', () => {
-  video.muted = !video.muted;
-  soundButton.setAttribute('aria-pressed', String(!video.muted));
-  soundButton.textContent = video.muted ? 'Sound off' : 'Sound on';
+  setSound(video.muted);
+  video.play().catch(() => {});
 });
 
+function fullscreenElement() {
+  return document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
+}
+
 function toggleFullscreen() {
-  if (document.fullscreenElement) {
-    document.exitFullscreen().catch(() => {});
+  if (fullscreenElement()) {
+    (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
   } else if (stage.requestFullscreen) {
     stage.requestFullscreen().catch(() => {});
+  } else if (stage.webkitRequestFullscreen) {
+    stage.webkitRequestFullscreen(); // Safari before 16.4
   } else if (video.webkitEnterFullscreen) {
-    video.webkitEnterFullscreen(); // iPhone Safari: only the video can go full screen
+    video.webkitEnterFullscreen(); // iPhone Safari: only the video can go full screen; Done leaves it
   }
 }
 
@@ -193,9 +215,11 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'f') toggleFullscreen();
   if (event.key === 'm') soundButton.click();
 });
-document.addEventListener('fullscreenchange', () => {
-  fullscreenButton.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
-});
+for (const type of ['fullscreenchange', 'webkitfullscreenchange']) {
+  document.addEventListener(type, () => {
+    fullscreenButton.textContent = fullscreenElement() ? 'Exit full screen' : 'Full screen';
+  });
+}
 
 // Controls and the pointer fade out while nothing moves.
 let idleTimer = 0;

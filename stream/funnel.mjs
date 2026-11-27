@@ -6,6 +6,9 @@
 import { execFile } from 'node:child_process';
 
 const COMMAND_TIMEOUT_MS = 20_000;
+// A failed "off" is tried again until it works: Funnel must not stay on
+// because tailscaled was restarting at the wrong moment.
+const OFF_RETRY_MS = 30_000;
 
 function run(command, args) {
   return new Promise((resolve) => {
@@ -22,6 +25,8 @@ export function createFunnel({ funnel, target, command = 'tailscale', log = cons
   let message = '';
   let wanted = false;
   let queue = Promise.resolve();
+  let retryTimer = null;
+  let closed = false;
   const listeners = new Set();
 
   function notify() {
@@ -34,6 +39,8 @@ export function createFunnel({ funnel, target, command = 'tailscale', log = cons
 
   function apply(on) {
     wanted = on;
+    clearTimeout(retryTimer);
+    retryTimer = null;
     if (!funnel) return queue;
     queue = queue.then(async () => {
       if (wanted !== on) return; // a later call changed its mind
@@ -54,6 +61,10 @@ export function createFunnel({ funnel, target, command = 'tailscale', log = cons
       }
       log(`funnel ${on ? 'on' : 'off'} port=${funnel.port} result=${state}${message ? ` message=${JSON.stringify(message)}` : ''}`);
       notify();
+      if (!on && state === 'error' && !closed && !wanted) {
+        retryTimer = setTimeout(() => apply(false), OFF_RETRY_MS);
+        retryTimer.unref?.();
+      }
     });
     return queue;
   }
@@ -62,6 +73,11 @@ export function createFunnel({ funnel, target, command = 'tailscale', log = cons
     on: () => apply(true),
     off: () => apply(false),
     status,
+    // Stops retrying; used when the relay exits after its last "off".
+    close() {
+      closed = true;
+      clearTimeout(retryTimer);
+    },
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -31,8 +31,10 @@ const MAX_OWNER_MESSAGE_BYTES = 256 * 1024;
 const MAX_SDP_LENGTH = 60_000;
 const MAX_CANDIDATE_LENGTH = 1_000;
 const MAX_NAME_LENGTH = 40;
-const JOIN_TIMEOUT_MS = 10_000;
-const MAX_UNJOINED_SOCKETS = 20;
+// The watch page joins the moment its socket opens; a slow join is an idle
+// socket holding a slot.
+const JOIN_TIMEOUT_MS = 3_000;
+const MAX_UNJOINED_SOCKETS = 50;
 const VIEWER_MESSAGE_BUDGET = { max: 400, windowSeconds: 60 };
 const FAILED_JOIN_BUDGET = { max: 30, windowSeconds: 60 };
 const KEEPALIVE_INTERVAL_MS = 25_000;
@@ -153,6 +155,7 @@ export function createHub({ config, funnel, log }) {
       viewers: [...viewers.values()].map(({ id, name, joinedAt }) => ({ id, name, joinedAt })),
       funnel: funnel.status(),
       iceServers: config.iceServers,
+      shareHostCandidates: config.shareHostCandidates,
     };
   }
 
@@ -305,13 +308,21 @@ export function createStreamServer({ config, publicDirectory, version, log = con
   const headers = securityHeaders(config.publicOrigin);
   const funnel = createFunnel({
     funnel: config.funnel,
-    target: `http://127.0.0.1:${config.listen.port}`,
+    target: config.listen.socket ? `unix:${config.listen.socket}` : `http://127.0.0.1:${config.listen.port}`,
     command: config.tailscaleCommand,
     log,
     runCommand,
   });
   const hub = createHub({ config, funnel, log });
-  const allowFailedJoin = createRateLimiter(FAILED_JOIN_BUDGET);
+  const wrongLinks = [];
+  function recordWrongLink() {
+    wrongLinks.push(Date.now());
+  }
+  function tooManyWrongLinks() {
+    const cutoff = Date.now() - FAILED_JOIN_BUDGET.windowSeconds * 1000;
+    while (wrongLinks.length > 0 && wrongLinks[0] < cutoff) wrongLinks.shift();
+    return wrongLinks.length >= FAILED_JOIN_BUDGET.max;
+  }
   let unjoined = 0;
 
   // ----- public side -----
@@ -376,11 +387,12 @@ export function createStreamServer({ config, publicDirectory, version, log = con
       if (!viewer) {
         if (message.type !== 'join') return webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
         clearTimeout(joinTimer);
+        // Wrong links are counted before the check, so once the budget is
+        // spent even a right guess waits.
+        if (tooManyWrongLinks()) return webSocket.close(VIEWER_CLOSE.tooManyTries, 'too-many-tries');
         const result = hub.join(webSocket, message);
         if (result.refuse) {
-          if (result.reason === 'bad-link' && !allowFailedJoin('all').ok) {
-            return webSocket.close(VIEWER_CLOSE.tooManyTries, 'too-many-tries');
-          }
+          if (result.reason === 'bad-link') recordWrongLink();
           log(`refuse code=${result.reason} path=/live`);
           return webSocket.close(result.refuse, result.reason);
         }
@@ -417,6 +429,7 @@ export function createStreamServer({ config, publicDirectory, version, log = con
 
   async function listen() {
     rmSync(config.ownerSocket, { force: true });
+    if (config.listen.socket) rmSync(config.listen.socket, { force: true });
     await new Promise((resolve, reject) => {
       ownerServer.once('error', reject);
       ownerServer.listen(config.ownerSocket, () => {
@@ -426,10 +439,12 @@ export function createStreamServer({ config, publicDirectory, version, log = con
     });
     const address = await new Promise((resolve, reject) => {
       publicServer.once('error', reject);
-      publicServer.listen(config.listen.port, config.listen.host, () => {
+      const ready = () => {
         publicServer.off('error', reject);
-        resolve(publicServer.address());
-      });
+        resolve(config.listen.socket ? { address: config.listen.socket, port: 0 } : publicServer.address());
+      };
+      if (config.listen.socket) publicServer.listen(config.listen.socket, ready);
+      else publicServer.listen(config.listen.port, config.listen.host, ready);
     });
     // A Funnel route left behind by a crash comes down before anyone can use it.
     await funnel.off();
@@ -439,6 +454,7 @@ export function createStreamServer({ config, publicDirectory, version, log = con
   async function close() {
     hub.shutdown();
     await funnel.off();
+    funnel.close();
     for (const client of viewerSockets.clients) client.close(VIEWER_CLOSE.stopping, 'relay-stopping');
     await Promise.all(
       [publicServer, ownerServer].map(
@@ -450,6 +466,7 @@ export function createStreamServer({ config, publicDirectory, version, log = con
       ),
     );
     rmSync(config.ownerSocket, { force: true });
+    if (config.listen.socket) rmSync(config.listen.socket, { force: true });
   }
 
   return { listen, close, hub, funnel };
