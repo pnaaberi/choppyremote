@@ -465,3 +465,19 @@ describe('relay on a unix socket', () => {
     }
   });
 });
+
+describe('Funnel switch', () => {
+  test('"off" for a port with no route counts as off, and real failures are retried', async () => {
+    const { createFunnel } = await import('../../stream/funnel.mjs');
+    const answers = [
+      { ok: false, output: 'error: failed to remove web serve: handler does not exist' },
+      { ok: false, output: 'tailscaled is restarting' },
+    ];
+    const funnel = createFunnel({ funnel: { port: 10000 }, target: 'unix:/x', log: () => {}, runCommand: async () => answers.shift() });
+    await funnel.off();
+    assert.equal(funnel.status().state, 'off');
+    await funnel.off();
+    assert.equal(funnel.status().state, 'error', 'a real failure is shown to the owner');
+    funnel.close();
+  });
+});

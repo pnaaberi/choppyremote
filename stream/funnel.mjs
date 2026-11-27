@@ -51,7 +51,7 @@ export function createFunnel({ funnel, target, command = 'tailscale', log = cons
         : ['funnel', `--https=${funnel.port}`, 'off'];
       const result = await runCommand(command, args);
       // "off" for a port that has no route is not a failure worth showing.
-      const harmless = !on && /not found|no serve config|nothing to/i.test(result.output);
+      const harmless = !on && /does not exist|not found|no serve config|nothing to/i.test(result.output);
       if (result.ok || harmless) {
         state = on ? 'on' : 'off';
         message = '';
