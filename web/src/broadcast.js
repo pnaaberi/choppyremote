@@ -35,6 +35,9 @@ export function createBroadcast({ notice, host, onLiveChange }) {
   let deviceName = null; // the computer this browser runs on, when known
   const ui = {
     title: byId('bc-title'),
+    pickHint: byId('bc-pick-hint'),
+    preview: byId('bc-preview'),
+    warning: byId('bc-warning'),
     intro: byId('bc-intro'),
     button: byId('btn-broadcast'),
     mark: byId('broadcast-mark'),
@@ -219,6 +222,27 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     return stream;
   }
 
+  // What the owner picked, when it is probably not what they meant: a
+  // browser tab, or a window of ChoppyRemote itself (which shows a remote
+  // desktop, not this computer). Browsers say little about a pick, so this
+  // reads the surface type and the label where they exist.
+  function pickWarning() {
+    const track = screen?.getVideoTracks()[0];
+    if (!track) return '';
+    const surface = track.getSettings?.().displaySurface ?? '';
+    const label = track.label ?? '';
+    if (surface === 'browser') return 'You are sharing a browser tab. Use Change screen and pick a whole screen.';
+    if (/choppyremote/i.test(label)) {
+      return 'You are sharing the ChoppyRemote window, which shows a remote desktop. Use Change screen and pick a whole screen.';
+    }
+    return '';
+  }
+
+  function showPreview() {
+    if (ui.preview.srcObject !== screen) ui.preview.srcObject = screen;
+    if (screen) ui.preview.play().catch(() => {});
+  }
+
   function trackLabel() {
     const label = screen?.getVideoTracks()[0]?.label;
     return label ? `Sharing: ${label}` : 'Sharing your screen';
@@ -301,6 +325,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     for (const id of [...peers.keys()]) closePeer(id);
     for (const track of screen?.getTracks() ?? []) track.stop();
     screen = null;
+    ui.preview.srcObject = null;
     for (const track of mic?.getTracks() ?? []) track.stop();
     mic = null;
     stopMeter();
@@ -437,6 +462,13 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     ui.publicNote.textContent = funnel.state === 'error' ? `Tailscale Funnel: ${funnel.message}` : isLive ? `${trackLabel()}. ${FUNNEL_TEXT[funnel.state] ?? ''}`.trim() : '';
     if (!isLive && !host.self && funnel.state !== 'error') ui.publicNote.textContent = `Shares a screen of the computer this browser runs on. The watch link runs on ${host.name}.`;
     ui.publicNote.hidden = ui.publicNote.textContent === '';
+
+    ui.pickHint.hidden = isLive;
+    ui.preview.hidden = !screen;
+    if (screen) showPreview();
+    const warning = isLive ? pickWarning() : '';
+    ui.warning.textContent = warning;
+    ui.warning.hidden = warning === '';
 
     ui.start.hidden = isLive;
     ui.start.disabled = busy;

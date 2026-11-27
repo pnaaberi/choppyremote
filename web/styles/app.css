@@ -981,6 +981,21 @@ kbd {
   transform-origin: left center;
 }
 
+.broadcast-preview {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin: 0 0 var(--space-4);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-backdrop);
+  object-fit: contain;
+}
+
+.broadcast-preview[hidden] {
+  display: none;
+}
+
 #bc-link {
   width: 100%;
   font-family: var(--font-mono);

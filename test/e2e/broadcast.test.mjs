@@ -127,6 +127,10 @@ describe('Broadcast', () => {
     await until(async () => (await page.locator('#bc-state').getAttribute('data-tone')) === 'ok', 'owner page shows live');
     assert.equal(await page.locator('#broadcast-mark').isVisible(), true, 'the toolbar shows a live mark');
     await until(() => page.locator('#bc-level').isVisible(), 'the microphone is on, with its level meter');
+    // The owner sees what viewers see, and nothing looks like a wrong pick.
+    await until(() => page.locator('#bc-preview').evaluate((video) => video.videoWidth > 0), 'the preview shows the shared screen');
+    assert.equal(await page.locator('#bc-warning').isVisible(), false);
+    assert.equal(await page.locator('#bc-pick-hint').isVisible(), false, 'the picker hint is gone once live');
     assert.match(await page.locator('#bc-state-text').textContent(), /microphone on/);
     const link = await page.locator('#bc-link').inputValue();
     assert.match(link, /^http:\/\/localhost:\d+\/#[A-Za-z0-9_-]{24}$/);
@@ -210,6 +214,29 @@ describe('Broadcast', () => {
     await sleep(800);
     assert.equal(stack.fakeVnc.sessionsStarted, before, 'still no desktop session after a reload');
     assert.equal(await page.locator('#app').getAttribute('data-state'), 'idle', 'no connection attempt either');
+    await context.close();
+  });
+
+  test('sharing the ChoppyRemote window itself is called out', async () => {
+    const context = await owner.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(fakeScreenCapture);
+    await context.addInitScript(() => {
+      const pick = navigator.mediaDevices.getDisplayMedia;
+      navigator.mediaDevices.getDisplayMedia = async (...args) => {
+        const stream = await pick(...args);
+        Object.defineProperty(stream.getVideoTracks()[0], 'label', { value: 'ChoppyRemote — Mozilla Firefox' });
+        return stream;
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(`${stack.origin}/#app-broadcast`);
+    await until(() => page.locator('#pop-broadcast').isVisible(), 'the Broadcast panel is open');
+    assert.match(await page.locator('#bc-pick-hint').textContent(), /whole screen/);
+    await page.locator('#bc-start').click();
+    await until(() => page.locator('#bc-warning').isVisible(), 'a warning about the pick');
+    assert.match(await page.locator('#bc-warning').textContent(), /ChoppyRemote window/);
+    if (SHOTS) await page.screenshot({ path: join(root, 'test-results', 'broadcast-wrong-pick.png') });
+    await page.locator('#bc-stop').click();
     await context.close();
   });
 
