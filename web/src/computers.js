@@ -17,7 +17,7 @@ export const CONNECT_MARKER = '#connect';
 
 // What a row shows for one status answer.
 function describe(result, isThisDevice) {
-  if (isThisDevice) return { tone: 'idle', note: 'This device', usable: false };
+  if (isThisDevice) return { tone: 'idle', note: "This device: you're using it", usable: false };
   if (!result) return { tone: 'idle', note: 'Checking…', usable: true };
   switch (result.kind) {
     case 'ok': {
@@ -40,7 +40,10 @@ function describe(result, isThisDevice) {
   }
 }
 
-export function createComputers({ session, onConnectHere }) {
+// onBroadcast: when set, the row of the computer this browser runs on offers
+// Broadcast (share its screen read-only), since controlling it from itself
+// makes no sense.
+export function createComputers({ session, onConnectHere, onBroadcast }) {
   const computers = SETTINGS.computers;
   const hasChoice = computers.length > 1;
   const menuButton = byId('btn-computers');
@@ -58,9 +61,15 @@ export function createComputers({ session, onConnectHere }) {
 
   function row(computer) {
     const result = results.get(computer.origin);
-    const view = describe(result, myNode !== null && computer.node === myNode && !computer.self);
+    // Also when this page is that computer's own: controlling a desktop from
+    // itself only mirrors it, so that row offers Broadcast, not Connect.
+    const isThisDevice = myNode !== null && computer.node === myNode;
+    const view = describe(result, isThisDevice);
     let action = null;
-    if (computer.self) {
+    if (isThisDevice && onBroadcast) {
+      action = el('button', { type: 'button', class: 'button', text: 'Broadcast' });
+      action.addEventListener('click', onBroadcast);
+    } else if (computer.self) {
       if (session.state === 'connected') view.note = 'Connected';
       else if (!session.isBusy && view.usable) {
         action = el('button', { type: 'button', class: 'button button-primary', text: 'Connect' });
@@ -106,7 +115,12 @@ export function createComputers({ session, onConnectHere }) {
     menuList.replaceChildren(...list());
   }
 
-  return { hasChoice, list, refresh, renderMenu };
+  // The listed computer this browser runs on, once a status answer told us.
+  function thisDevice() {
+    return computers.find((computer) => myNode !== null && computer.node === myNode) ?? null;
+  }
+
+  return { hasChoice, list, refresh, renderMenu, thisDevice };
 }
 
 // True once if the page was opened by choosing it in another computer's

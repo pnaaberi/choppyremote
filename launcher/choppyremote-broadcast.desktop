@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ChoppyRemote Broadcast
+GenericName=Show this screen to someone
+Comment=Share this computer's screen and microphone read-only through a watch link
+Exec=choppyremote --broadcast
+Icon=choppyremote
+Terminal=false
+Categories=Network;
+Keywords=broadcast;stream;share;screen;live;
+StartupNotify=true
+StartupWMClass=choppyremote

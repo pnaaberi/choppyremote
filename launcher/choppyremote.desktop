@@ -10,7 +10,11 @@ Keywords=remote;desktop;vnc;
 StartupNotify=true
 StartupWMClass=choppyremote
 MimeType=x-scheme-handler/choppyremote;
-Actions=chromium;browser;
+Actions=broadcast;chromium;browser;
+
+[Desktop Action broadcast]
+Name=Broadcast this computer
+Exec=choppyremote --broadcast
 
 [Desktop Action chromium]
 Name=Open in a Chromium app window

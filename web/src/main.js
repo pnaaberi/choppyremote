@@ -11,7 +11,7 @@ import { createPanel } from './panel.js';
 import { createPopovers } from './popovers.js';
 import { loadPrefs, savePrefs } from './prefs.js';
 import { RemoteSession } from './session.js';
-import { BROADCAST_HOST, LOCAL_ACCESS } from './settings.js';
+import { BROADCAST_HOST, LOCAL_ACCESS, MACHINE, SETTINGS } from './settings.js';
 import { createTouchKeyboard } from './touchkeyboard.js';
 import { createTouchpad } from './touchpad.js';
 import { createView } from './view.js';
@@ -23,6 +23,11 @@ const viewOnlyInput = byId('opt-view-only');
 const connectOnOpenInput = byId('opt-connect-on-open');
 const touchpadInput = byId('opt-touchpad');
 const detailsList = byId('details');
+
+// The launcher's "Broadcast this computer" opens the page with this marker:
+// no desktop connection, straight to Broadcast. Read before windowing.js
+// tidies the address.
+const BROADCAST_ONLY = location.hash === '#app-broadcast';
 
 const prefs = loadPrefs();
 const notice = createNotice();
@@ -39,7 +44,11 @@ function canSendInput() {
   return session.state === 'connected' && !prefs.viewOnly;
 }
 
-const computers = createComputers({ session, onConnectHere: () => session.connect() });
+const computers = createComputers({
+  session,
+  onConnectHere: () => session.connect(),
+  onBroadcast: BROADCAST_HOST ? () => openBroadcast() : null,
+});
 const keys = createKeys({ session, canSendInput });
 const touchKeyboard = createTouchKeyboard({ session, canSendInput });
 const clipboard = createClipboard({ session, canSendInput });
@@ -78,16 +87,29 @@ popovers.register('btn-settings', 'pop-settings');
 
 // Broadcast exists where this gateway, or another listed computer's, has a
 // broadcast relay configured.
-if (BROADCAST_HOST) {
+const broadcast = BROADCAST_HOST ? createBroadcast({ notice, host: BROADCAST_HOST }) : null;
+if (broadcast) {
   byId('btn-broadcast').hidden = false;
-  createBroadcast({ notice, host: BROADCAST_HOST });
   popovers.register('btn-broadcast', 'pop-broadcast');
+}
+
+function openBroadcast() {
+  if (!broadcast || !byId('pop-broadcast').hidden) return;
+  byId('btn-broadcast').click();
+}
+
+// Name the computer being broadcast once its own gateway says which device
+// this is (in the app window on ChoppyPC: ChoppyPC).
+function nameThisDevice() {
+  const device = computers.thisDevice();
+  broadcast?.setDeviceName(device?.name ?? (SETTINGS.computers.length === 0 ? MACHINE : null));
 }
 
 // ----- computers -----
 
 function refreshComputers() {
   const redraw = () => {
+    nameThisDevice();
     if (!byId('pop-computers').hidden) computers.renderMenu();
     if (session.state === 'idle') panel.render({ force: true });
   };
@@ -217,5 +239,14 @@ if (handedPassword !== null) session.adoptPassword(handedPassword);
 // from another computer's chooser, from "Open in separate window" or in the
 // launcher's app window means the choice is already made.
 const choosing = computers.hasChoice && !openedToConnect && handedPassword === null && !windowing.isSeparateWindow;
-if (choosing) refreshComputers();
-else if (prefs.connectOnOpen || openedToConnect || handedPassword !== null) session.connect();
+nameThisDevice();
+if (BROADCAST_ONLY && broadcast) {
+  // Broadcast only: show the chooser behind it, connect to nothing.
+  refreshComputers();
+  openBroadcast();
+} else if (choosing) refreshComputers();
+else {
+  // Learn this device's name for Broadcast without showing the chooser.
+  if (broadcast) computers.refresh(nameThisDevice);
+  if (prefs.connectOnOpen || openedToConnect || handedPassword !== null) session.connect();
+}

@@ -5,6 +5,8 @@
 #   choppyremote             app window in Firefox (dedicated profile)
 #   choppyremote --chromium  app window in Chromium (--app mode)
 #   choppyremote --browser   ordinary browser window, with tabs and menus
+#   choppyremote --broadcast app window straight to Broadcast: share this
+#                            computer's screen read-only, no desktop connection
 #
 # It is also the handler for choppyremote: links, which the page uses for
 # "Open in separate window". Whatever such a link contains is ignored: the
@@ -17,8 +19,10 @@ data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/choppyremote"
 url=$(cat "$config_dir/url" 2>/dev/null) || { echo "Missing $config_dir/url; run launcher/install.sh" >&2; exit 1; }
 
 mode=firefox
+marker=app
 for argument in "$@"; do
     case "$argument" in
+        --broadcast) marker=app-broadcast ;;
         --chromium|--app) mode=chromium ;;
         --browser) mode=browser ;;
         --firefox) mode=firefox ;;
@@ -42,7 +46,7 @@ if ! curl -fsS --max-time 5 -o /dev/null "$url/healthz" 2>/dev/null; then
 fi
 
 # "#app" tells the page it already runs in its own window.
-app_url="$url/#app"
+app_url="$url/#$marker"
 
 find_program() {
     for candidate in "$@"; do

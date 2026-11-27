@@ -184,6 +184,25 @@ describe('Broadcast', () => {
     await context.close();
   });
 
+  test('"Broadcast this computer" opens Broadcast and connects to no desktop', async () => {
+    const context = await owner.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(fakeScreenCapture);
+    const page = await context.newPage();
+    const before = stack.fakeVnc.sessionsStarted;
+    await page.goto(`${stack.origin}/#app-broadcast`);
+    await until(() => page.locator('#pop-broadcast').isVisible(), 'the Broadcast panel is open');
+    assert.equal(await page.locator('#bc-title').textContent(), 'Broadcast ChoppyMini');
+    assert.match(await page.locator('#bc-intro').textContent(), /not remote control/);
+    await page.locator('#bc-start').click();
+    await until(async () => (await page.locator('#bc-state').getAttribute('data-tone')) === 'ok', 'live');
+    await sleep(500);
+    assert.equal(stack.fakeVnc.sessionsStarted, before, 'no desktop session was opened');
+    assert.equal(await page.locator('#app').getAttribute('data-state'), 'idle');
+    if (SHOTS) await page.screenshot({ path: join(root, 'test-results', 'broadcast-only.png') });
+    await page.locator('#bc-stop').click();
+    await context.close();
+  });
+
   test('a link without its secret explains itself', async () => {
     const context = await viewers.firefox.newContext();
     const watch = await context.newPage();

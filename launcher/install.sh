@@ -7,6 +7,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin="$HOME/.local/bin/choppyremote"
 desktop="$HOME/.local/share/applications/choppyremote.desktop"
+broadcast_desktop="$HOME/.local/share/applications/choppyremote-broadcast.desktop"
 icon="$HOME/.local/share/icons/hicolor/scalable/apps/choppyremote.svg"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/choppyremote"
 data="${XDG_DATA_HOME:-$HOME/.local/share}/choppyremote"
@@ -15,14 +16,14 @@ migrate="$here/../scripts/rename-migrate.sh"
 
 if [ "${1:-}" = "--undo-rename" ]; then
     "$migrate" launcher-pin --undo
-    rm -f "$bin" "$desktop" "$icon"
+    rm -f "$bin" "$desktop" "$broadcast_desktop" "$icon"
     "$migrate" launcher --undo
     update-desktop-database "$(dirname "$desktop")" 2>/dev/null || true
     exit 0
 fi
 
 if [ "${1:-}" = "--remove" ]; then
-    rm -f "$bin" "$desktop" "$icon" "$config/url"
+    rm -f "$bin" "$desktop" "$broadcast_desktop" "$icon" "$config/url"
     rmdir "$config" 2>/dev/null || true
     # The app window's own Firefox profile and its template.
     rm -rf "$data/firefox-profile" "$data/firefox-profile-template" "$data/firefox-app"
@@ -46,6 +47,8 @@ install -m 755 "$here/choppyremote" "$bin"
 # over a choppyremote: link, for example).
 sed "s|^Exec=choppyremote|Exec=$bin|" "$here/choppyremote.desktop" > "$desktop"
 chmod 644 "$desktop"
+sed "s|^Exec=choppyremote|Exec=$bin|" "$here/choppyremote-broadcast.desktop" > "$broadcast_desktop"
+chmod 644 "$broadcast_desktop"
 install -m 644 "$here/../web/public/favicon.svg" "$icon"
 printf '%s\n' "${url%/}" > "$config/url"
 # Settings for the app window's dedicated Firefox profile.

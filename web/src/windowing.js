@@ -17,7 +17,8 @@ import { MACHINE, SETTINGS } from './settings.js';
 
 const WINDOW_NAME = 'choppyremote-window';
 const CHANNEL_NAME = 'choppyremote';
-const APP_MARKER = '#app';
+// "#app-broadcast": the launcher's "Broadcast this computer" (main.js).
+const APP_MARKERS = new Set(['#app', '#app-broadcast']);
 const APP_FLAG = 'choppyremote.app-window';
 const LAUNCHER_LINK = 'choppyremote:open';
 const HANDOFF_WAIT_MS = 700;
@@ -29,7 +30,7 @@ const DEFAULT_WINDOW = Object.freeze({ width: 1280, height: 840, margin: 80 });
 // (reloads keep sessionStorage) and tidy the address.
 function detectAppWindow() {
   try {
-    if (location.hash === APP_MARKER) {
+    if (APP_MARKERS.has(location.hash)) {
       sessionStorage.setItem(APP_FLAG, '1');
       history.replaceState(null, '', location.pathname);
     }

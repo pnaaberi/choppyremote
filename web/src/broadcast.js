@@ -32,7 +32,10 @@ function closeText(code, host) {
 
 // host: { name, origin, self }, the computer whose gateway runs Broadcast.
 export function createBroadcast({ notice, host, onLiveChange }) {
+  let deviceName = null; // the computer this browser runs on, when known
   const ui = {
+    title: byId('bc-title'),
+    intro: byId('bc-intro'),
     button: byId('btn-broadcast'),
     mark: byId('broadcast-mark'),
     state: byId('bc-state'),
@@ -426,6 +429,11 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     }
     ui.state.dataset.tone = tone;
     ui.stateText.textContent = text;
+    ui.title.textContent = deviceName ? `Broadcast ${deviceName}` : 'Broadcast';
+    ui.intro.textContent =
+      `Show a screen or window of ${deviceName ?? 'this computer'} to people outside your tailnet. ` +
+      'They see it and hear your microphone. They cannot control anything. ' +
+      'This is not remote control and needs no desktop connection.';
     ui.publicNote.textContent = funnel.state === 'error' ? `Tailscale Funnel: ${funnel.message}` : isLive ? `${trackLabel()}. ${FUNNEL_TEXT[funnel.state] ?? ''}`.trim() : '';
     if (!isLive && !host.self && funnel.state !== 'error') ui.publicNote.textContent = `Shares a screen of the computer this browser runs on. The watch link runs on ${host.name}.`;
     ui.publicNote.hidden = ui.publicNote.textContent === '';
@@ -467,5 +475,12 @@ export function createBroadcast({ notice, host, onLiveChange }) {
   });
 
   render();
-  return { render, isLive: live };
+  return {
+    render,
+    isLive: live,
+    setDeviceName(name) {
+      deviceName = name;
+      render();
+    },
+  };
 }
