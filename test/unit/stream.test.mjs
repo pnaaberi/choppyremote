@@ -422,7 +422,7 @@ describe('gateway /broadcast bridge', () => {
 });
 
 describe('relay on a unix socket', () => {
-  test('Funnel is pointed at the socket, and wrong links run out', async () => {
+  test('Funnel is pointed at the socket, and wrong guesses lock nobody out', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'cmr-stream-unix-'));
     mkdirSync(join(directory, 'public'));
     writeFileSync(join(directory, 'public', 'index.html'), '<!doctype html>');
@@ -445,19 +445,18 @@ describe('relay on a unix socket', () => {
       await sleep(20);
       assert.ok(commands.includes(`funnel --bg --yes --https=10000 unix:${publicSocket}`));
 
-      const codes = [];
-      for (let i = 0; i < 31; i += 1) {
+      // Wrong guesses are refused one by one and lock nobody else out.
+      for (let i = 0; i < 40; i += 1) {
         const guess = watch(new WebSocket(`ws+unix://${publicSocket}:/live`, { origin }));
         await guess.open;
         guess.send({ type: 'join', token: `wrong-guess-${i}-xxxxxxxxxxxx` });
-        codes.push((await guess.closed).code);
+        assert.equal((await guess.closed).code, VIEWER_CLOSE.badLink);
       }
-      assert.equal(codes[0], VIEWER_CLOSE.badLink);
-      assert.equal(codes.at(-1), VIEWER_CLOSE.tooManyTries);
       const right = watch(new WebSocket(`ws+unix://${publicSocket}:/live`, { origin }));
       await right.open;
       right.send({ type: 'join', token: new URL(live.link).hash.slice(1) });
-      assert.equal((await right.closed).code, VIEWER_CLOSE.tooManyTries, 'even the right link waits once guesses ran out');
+      assert.equal((await right.next((message) => message.type === 'joined')).type, 'joined');
+      right.socket.close();
       owner.socket.close();
     } finally {
       await relay.close();

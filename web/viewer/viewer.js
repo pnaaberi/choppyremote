@@ -76,7 +76,8 @@ function setSound(on) {
 // can, because the picture arrives seconds after the Watch click), play
 // muted rather than show nothing, and offer the sound button.
 function startPlayback() {
-  video.play().catch(() => {
+  video.play().catch((error) => {
+    if (error?.name !== 'NotAllowedError') return; // e.g. interrupted by a new source
     setSound(false);
     video.play().catch(() => {});
   });

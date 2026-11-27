@@ -36,7 +36,6 @@ const MAX_NAME_LENGTH = 40;
 const JOIN_TIMEOUT_MS = 3_000;
 const MAX_UNJOINED_SOCKETS = 50;
 const VIEWER_MESSAGE_BUDGET = { max: 400, windowSeconds: 60 };
-const FAILED_JOIN_BUDGET = { max: 30, windowSeconds: 60 };
 const KEEPALIVE_INTERVAL_MS = 25_000;
 
 // Close codes the watch page understands.
@@ -314,15 +313,6 @@ export function createStreamServer({ config, publicDirectory, version, log = con
     runCommand,
   });
   const hub = createHub({ config, funnel, log });
-  const wrongLinks = [];
-  function recordWrongLink() {
-    wrongLinks.push(Date.now());
-  }
-  function tooManyWrongLinks() {
-    const cutoff = Date.now() - FAILED_JOIN_BUDGET.windowSeconds * 1000;
-    while (wrongLinks.length > 0 && wrongLinks[0] < cutoff) wrongLinks.shift();
-    return wrongLinks.length >= FAILED_JOIN_BUDGET.max;
-  }
   let unjoined = 0;
 
   // ----- public side -----
@@ -387,12 +377,11 @@ export function createStreamServer({ config, publicDirectory, version, log = con
       if (!viewer) {
         if (message.type !== 'join') return webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
         clearTimeout(joinTimer);
-        // Wrong links are counted before the check, so once the budget is
-        // spent even a right guess waits.
-        if (tooManyWrongLinks()) return webSocket.close(VIEWER_CLOSE.tooManyTries, 'too-many-tries');
+        // No guess limit: a 144-bit secret cannot be guessed, and a shared
+        // limit would let any stranger lock real viewers out. Wrong links
+        // are logged.
         const result = hub.join(webSocket, message);
         if (result.refuse) {
-          if (result.reason === 'bad-link') recordWrongLink();
           log(`refuse code=${result.reason} path=/live`);
           return webSocket.close(result.refuse, result.reason);
         }

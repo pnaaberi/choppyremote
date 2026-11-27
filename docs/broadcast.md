@@ -83,4 +83,6 @@ machine in the tailnet policy (`funnel` node attribute) and the user must be Tai
 - The owner page says "The broadcast service is not running on this computer": the gateway could not
   reach the owner socket; `systemctl --user status choppyremote-stream`.
 - Close codes the watch page explains: 4401 link replaced, 4403 removed, 4404 not live, 4409 full,
-  4410 ended, 4423 closed to new viewers, 4429 too many wrong links, 4400 protocol.
+  4410 ended, 4423 closed to new viewers, 4400 protocol. Wrong links are refused one by one and
+  logged (`refuse code=bad-link`); there is no shared guess limit, which a stranger could use to lock
+  friends out, and a 144-bit secret needs none.

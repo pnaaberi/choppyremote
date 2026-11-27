@@ -95,6 +95,21 @@ PY
     say "created $STREAM_CONFIG"
 fi
 
+# Releases before the sandboxed unit listened on a loopback port, which the
+# unit (no network) no longer allows: move such a file to the socket.
+python3 - "$STREAM_CONFIG" "$public_socket" <<'PY'
+import json, sys
+path, socket = sys.argv[1:3]
+with open(path) as f:
+    config = json.load(f)
+if "socket" not in config.get("listen", {}):
+    config["listen"] = {"socket": socket}
+    with open(path, "w") as f:
+        json.dump(config, f, indent=2)
+        f.write("\n")
+    print(f"moved the relay in {path} to {socket}")
+PY
+
 if render_unit "deploy/$STREAM_UNIT" "$STREAM_UNIT" -e "s#/usr/bin/node #$node #"; then
     systemctl --user daemon-reload
 fi
