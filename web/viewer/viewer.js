@@ -17,6 +17,9 @@ const retryButton = document.getElementById('retry');
 const controls = document.getElementById('controls');
 const soundButton = document.getElementById('sound');
 const fullscreenButton = document.getElementById('fullscreen');
+const pausedBox = document.getElementById('paused');
+const pausedNote = document.getElementById('paused-note');
+const banner = document.getElementById('banner');
 
 const IDLE_MS = 2500;
 const NAME_KEY = 'live-screen-name';
@@ -43,6 +46,7 @@ let attempt = 0;
 function setState(state) {
   stage.dataset.state = state;
   controls.hidden = state !== 'watching';
+  render();
 }
 
 function showCard(title, text, { retry = false, form = false } = {}) {
@@ -50,6 +54,27 @@ function showCard(title, text, { retry = false, form = false } = {}) {
   cardText.textContent = text;
   joinForm.hidden = !form;
   retryButton.hidden = !retry;
+}
+
+// What the broadcaster says besides the picture: paused or not, and a
+// message. Text only, through textContent.
+let status = { paused: false, notice: '' };
+
+function applyStatus(next) {
+  status = {
+    paused: next?.paused === true,
+    notice: typeof next?.notice === 'string' ? next.notice : '',
+  };
+  render();
+}
+
+function render() {
+  const watching = stage.dataset.state === 'watching';
+  pausedBox.hidden = !(watching && status.paused);
+  pausedNote.textContent = status.notice;
+  pausedNote.hidden = status.notice === '';
+  banner.textContent = status.notice;
+  banner.hidden = !(watching && !status.paused && status.notice !== '');
 }
 
 function teardown() {
@@ -117,8 +142,17 @@ function onMessage(message) {
     case 'joined':
       pc = createPeer(Array.isArray(message.iceServers) ? message.iceServers : []);
       showCard('Connecting…', 'Waiting for the picture from the host.');
+      applyStatus(message);
+      break;
+    case 'status':
+      applyStatus(message);
+      // Joined while paused: no picture will come until they resume, so
+      // show the paused screen instead of waiting.
+      if (status.paused && pc && stage.dataset.state !== 'watching') setState('watching');
       break;
     case 'offer':
+      // Joined while paused: the paused screen replaces "waiting".
+      if (status.paused && stage.dataset.state !== 'watching') setState('watching');
       chain = chain
         .then(async () => {
           await pc.setRemoteDescription({ type: 'offer', sdp: message.sdp });

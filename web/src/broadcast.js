@@ -35,6 +35,13 @@ export function createBroadcast({ notice, host, onLiveChange }) {
   let deviceName = null; // the computer this browser runs on, when known
   const ui = {
     title: byId('bc-title'),
+    liveControls: byId('bc-live-controls'),
+    pause: byId('bc-pause'),
+    pauseHelp: byId('bc-pause-help'),
+    notice: byId('bc-notice'),
+    noticeSend: byId('bc-notice-send'),
+    noticeClear: byId('bc-notice-clear'),
+    noticeShown: byId('bc-notice-shown'),
     pickHint: byId('bc-pick-hint'),
     preview: byId('bc-preview'),
     warning: byId('bc-warning'),
@@ -67,6 +74,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
   let busy = false;
   let micPending = false; // getUserMedia is waiting for the browser's answer
   let generation = 0; // bumped by every stop, so late picker answers are dropped
+  let paused = false; // screen paused: no video track is sent to anyone
   const peers = new Map(); // viewer id → { pc, chain, video, audio, state }
 
   const live = () => relay?.live === true && screen !== null;
@@ -161,7 +169,8 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     const pc = new RTCPeerConnection({ iceServers: relay?.iceServers ?? [] });
     const outgoing = new MediaStream();
     const [videoTrack] = screen.getVideoTracks();
-    const video = pc.addTransceiver(videoTrack, {
+    // While paused the video line exists but carries nothing.
+    const video = pc.addTransceiver(paused ? 'video' : videoTrack, {
       direction: 'sendonly',
       streams: [outgoing],
       sendEncodings: [{ maxBitrate: VIDEO_BITRATE, maxFramerate: VIDEO_FRAME_RATE }],
@@ -188,13 +197,26 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     });
   }
 
-  // Viewers are on the internet: they need the public address STUN found,
-  // not this computer's LAN or tailnet addresses. Host candidates are left
-  // out, and a server-reflexive candidate's "raddr" (the local address
-  // behind it) is blanked. Tests on one machine turn host candidates on.
+  // Which of this computer's own addresses a viewer may see. A viewer on the
+  // same home network needs the LAN address (most home routers do not loop
+  // a connection to their own public address back in), and a LAN address
+  // tells a stranger nothing useful. Tailnet addresses (100.64.0.0/10,
+  // fd7a:115c:a1e0::/48) and any other address stay out. Tests on one
+  // machine share everything.
+  function hostCandidateAllowed(text) {
+    if (relay?.shareHostCandidates) return true;
+    const address = text.split(' ')[4] ?? '';
+    const parts = address.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part))) return false;
+    const [a, b] = parts;
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+
+  // Server-reflexive candidates carry the public address STUN found; their
+  // "raddr" (the local address behind it) is blanked.
   function publicCandidate(json) {
     const text = json.candidate ?? '';
-    if (/ typ host( |$)/.test(text) && !relay?.shareHostCandidates) return null;
+    if (/ typ host( |$)/.test(text) && !hostCandidateAllowed(text)) return null;
     return { ...json, candidate: text.replace(/ raddr \S+ rport \d+/, ' raddr 0.0.0.0 rport 0') };
   }
 
@@ -322,6 +344,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
   // place, so the next broadcast starts with the same choice.
   function endMedia() {
     generation += 1;
+    paused = false;
     for (const id of [...peers.keys()]) closePeer(id);
     for (const track of screen?.getTracks() ?? []) track.stop();
     screen = null;
@@ -373,7 +396,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
       const previous = screen;
       screen = next;
       const [track] = next.getVideoTracks();
-      await Promise.all([...peers.values()].map((peer) => peer.video.sender.replaceTrack(track)));
+      if (!paused) await Promise.all([...peers.values()].map((peer) => peer.video.sender.replaceTrack(track)));
       for (const old of previous.getTracks()) old.stop();
     } catch {
       // Cancelled in the picker: keep sharing what was shared.
@@ -406,6 +429,34 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     }, 1500);
   });
   ui.newLink.addEventListener('click', () => send({ type: 'new-link' }));
+
+  // Pause: every viewer's video sender drops the track, so no pixel leaves
+  // this computer; the relay tells viewers to show the paused screen.
+  async function setPaused(next) {
+    if (!live()) return;
+    paused = next;
+    const track = paused ? null : (screen?.getVideoTracks()[0] ?? null);
+    await Promise.all([...peers.values()].map((peer) => peer.video.sender.replaceTrack(track).catch(() => {})));
+    send({ type: 'pause', paused });
+    render();
+  }
+  ui.pause.addEventListener('click', () => setPaused(!paused));
+
+  function sendNotice(text) {
+    send({ type: 'notice', text });
+  }
+  ui.notice.addEventListener('input', render);
+  ui.notice.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !ui.noticeSend.disabled) {
+      event.preventDefault();
+      sendNotice(ui.notice.value);
+    }
+  });
+  ui.noticeSend.addEventListener('click', () => sendNotice(ui.notice.value));
+  ui.noticeClear.addEventListener('click', () => {
+    ui.notice.value = '';
+    sendNotice('');
+  });
   ui.open.addEventListener('change', () => send({ type: 'admit', open: ui.open.checked }));
 
   // ----- drawing -----
@@ -449,8 +500,8 @@ export function createBroadcast({ notice, host, onLiveChange }) {
       tone = 'danger';
       text = 'Live, but the public address failed';
     } else if (isLive) {
-      tone = funnel.state === 'starting' ? 'busy' : 'ok';
-      text = `Live · ${count} of ${relay.maxViewers} watching · ${mic ? 'microphone on' : 'microphone off'}`;
+      tone = paused ? 'busy' : funnel.state === 'starting' ? 'busy' : 'ok';
+      text = `${paused ? 'Paused' : 'Live'} · ${count} of ${relay.maxViewers} watching · ${mic ? 'microphone on' : 'microphone off'}`;
     }
     ui.state.dataset.tone = tone;
     ui.stateText.textContent = text;
@@ -469,6 +520,17 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     const warning = isLive ? pickWarning() : '';
     ui.warning.textContent = warning;
     ui.warning.hidden = warning === '';
+
+    ui.liveControls.hidden = !isLive;
+    ui.pause.textContent = paused ? 'Resume screen' : 'Pause screen';
+    ui.pause.setAttribute('aria-pressed', String(paused));
+    ui.pauseHelp.hidden = !(isLive && paused);
+    const shown = relay?.notice ?? '';
+    const typed = ui.notice.value.trim();
+    ui.noticeSend.disabled = !isLive || typed === '' || typed === shown;
+    ui.noticeClear.disabled = !isLive || (shown === '' && typed === '');
+    ui.noticeShown.textContent = shown ? `Viewers see: “${shown}”` : '';
+    ui.noticeShown.hidden = !isLive || shown === '';
 
     ui.start.hidden = isLive;
     ui.start.disabled = busy;

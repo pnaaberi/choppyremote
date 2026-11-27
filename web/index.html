@@ -276,6 +276,18 @@
           <button type="button" class="button" id="bc-change" hidden>Change screen</button>
           <button type="button" class="button button-danger" id="bc-stop" hidden>Stop broadcast</button>
         </div>
+        <div class="button-row" id="bc-live-controls" hidden>
+          <button type="button" class="button" id="bc-pause" aria-pressed="false">Pause screen</button>
+        </div>
+        <p class="field-help" id="bc-pause-help" hidden>Paused: nothing of your screen is sent. Viewers see a black screen saying the broadcaster has paused the screen sharing, and still hear the microphone.</p>
+
+        <label class="field-label" for="bc-notice">Message to viewers</label>
+        <input class="input" id="bc-notice" maxlength="200" placeholder="For example: Back in 5 minutes" spellcheck="true" autocomplete="off">
+        <div class="button-row">
+          <button type="button" class="button" id="bc-notice-send" disabled>Show to viewers</button>
+          <button type="button" class="button" id="bc-notice-clear" disabled>Clear</button>
+        </div>
+        <p class="field-help" id="bc-notice-shown" hidden></p>
 
         <label class="choice">
           <input type="checkbox" id="bc-mic">

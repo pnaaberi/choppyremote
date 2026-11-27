@@ -31,6 +31,7 @@ const MAX_OWNER_MESSAGE_BYTES = 256 * 1024;
 const MAX_SDP_LENGTH = 60_000;
 const MAX_CANDIDATE_LENGTH = 1_000;
 const MAX_NAME_LENGTH = 40;
+const MAX_NOTICE_LENGTH = 200;
 // The watch page joins the moment its socket opens; a slow join is an idle
 // socket holding a slot.
 const JOIN_TIMEOUT_MS = 3_000;
@@ -74,6 +75,16 @@ export function cleanName(raw, fallback) {
     .trim()
     .slice(0, MAX_NAME_LENGTH);
   return name || fallback;
+}
+
+// The owner's message to viewers: one plain line.
+export function cleanNotice(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_NOTICE_LENGTH);
 }
 
 function isCandidate(value) {
@@ -136,6 +147,10 @@ export function createHub({ config, funnel, log }) {
   let owner = null; // the owner's WebSocket
   let live = false;
   let open = true;
+  // What viewers are told besides the picture: the screen is paused (the
+  // owner's page also stops sending it), and an optional message.
+  let paused = false;
+  let notice = '';
   let secret = newSecret();
   let nextViewer = 1;
   const viewers = new Map(); // id → { id, name, joinedAt, webSocket }
@@ -149,6 +164,8 @@ export function createHub({ config, funnel, log }) {
       type: 'state',
       live,
       open,
+      paused,
+      notice,
       link: link(),
       maxViewers: config.maxViewers,
       viewers: [...viewers.values()].map(({ id, name, joinedAt }) => ({ id, name, joinedAt })),
@@ -176,9 +193,19 @@ export function createHub({ config, funnel, log }) {
     for (const id of [...viewers.keys()]) dropViewer(id, code, reason);
   }
 
+  function viewerStatus() {
+    return { type: 'status', paused, notice };
+  }
+
+  function tellViewers(message) {
+    for (const viewer of viewers.values()) send(viewer.webSocket, message);
+  }
+
   function stop(reason) {
     if (!live) return;
     live = false;
+    paused = false;
+    notice = '';
     dropAllViewers(VIEWER_CLOSE.ended, 'ended');
     funnel.off();
     log(`broadcast-stopped reason=${reason}`);
@@ -227,6 +254,15 @@ export function createHub({ config, funnel, log }) {
       case 'admit':
         open = message.open === true;
         break;
+      case 'pause':
+        paused = message.paused === true;
+        tellViewers(viewerStatus());
+        log(`screen-${paused ? 'paused' : 'resumed'}`);
+        break;
+      case 'notice':
+        notice = cleanNotice(message.text);
+        tellViewers(viewerStatus());
+        break;
       case 'kick':
         dropViewer(message.viewer, VIEWER_CLOSE.removed, 'removed');
         break;
@@ -256,7 +292,7 @@ export function createHub({ config, funnel, log }) {
     log(`viewer-joined id=${id} watching=${viewers.size}`);
     tellOwner({ type: 'viewer-joined', viewer: id, name: viewer.name });
     tellOwner(state());
-    return { viewer };
+    return { viewer, status: viewerStatus() };
   }
 
   function viewerMessage(viewer, message) {
@@ -387,7 +423,7 @@ export function createStreamServer({ config, publicDirectory, version, log = con
         }
         unjoined -= 1;
         viewer = result.viewer;
-        send(webSocket, { type: 'joined', iceServers: config.iceServers });
+        send(webSocket, { type: 'joined', iceServers: config.iceServers, paused: result.status.paused, notice: result.status.notice });
         return;
       }
       if (!hub.viewerMessage(viewer, message)) webSocket.close(VIEWER_CLOSE.protocol, 'protocol');

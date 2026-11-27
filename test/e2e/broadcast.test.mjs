@@ -169,6 +169,47 @@ describe('Broadcast', () => {
       if (SHOTS) await watch.screenshot({ path: join(root, 'test-results', `broadcast-viewer-${name}.png`) });
     }
 
+    // Pause: every viewer gets the paused screen; the message shows there,
+    // then as a banner after resuming.
+    await page.locator('#bc-pause').click();
+    await page.locator('#bc-notice').fill('Back in 5 minutes');
+    await page.locator('#bc-notice-send').click();
+    for (const watch of viewerPages) {
+      await until(() => watch.locator('#paused').isVisible(), 'viewer sees the paused screen');
+      assert.match(await watch.locator('#paused').innerText(), /The broadcaster has paused the screen sharing[\s\S]*Back in 5 minutes/);
+      if (SHOTS) await watch.screenshot({ path: join(root, 'test-results', 'broadcast-viewer-paused.png') });
+    }
+    assert.match(await page.locator('#bc-state-text').textContent(), /^Paused/);
+    // No pixels while paused: the viewer's decoded frame count stops growing.
+    // Firefox counts painted frames of a live stream only in mozPaintedFrames.
+    const frames = () => viewerPages[0].locator('#video').evaluate((video) => video.mozPaintedFrames ?? video.getVideoPlaybackQuality().totalVideoFrames);
+    await sleep(1000);
+    const pausedAt = await frames();
+    await sleep(1500);
+    assert.ok((await frames()) - pausedAt <= 1, 'frames stopped while paused');
+
+    // Someone joining during the pause sees the paused screen, not "waiting".
+    const lateContext = await viewers.firefox.newContext({ viewport: { width: 800, height: 500 } });
+    const late = await lateContext.newPage();
+    await late.goto(link);
+    await late.locator('#watch').click();
+    await until(() => late.locator('#paused').isVisible(), 'a late joiner sees the paused screen');
+    await lateContext.close();
+    await until(async () => (await page.locator('#bc-viewers li').count()) === viewerPages.length, 'the late joiner left');
+    await page.locator('#bc-pause').click();
+    for (const watch of viewerPages) {
+      await until(async () => !(await watch.locator('#paused').isVisible()), 'viewer sees the picture again');
+      const painted = () => watch.locator('#video').evaluate((video) => video.mozPaintedFrames ?? video.getVideoPlaybackQuality().totalVideoFrames);
+      const resumedAt = await painted();
+      await until(
+        async () => (await painted()) > resumedAt + 3,
+        'frames flow again after resuming',
+      );
+      assert.equal(await watch.locator('#banner').innerText(), 'Back in 5 minutes');
+    }
+    await page.locator('#bc-notice-clear').click();
+    for (const watch of viewerPages) await until(async () => !(await watch.locator('#banner').isVisible()), 'the message is cleared');
+
     // Removing a viewer and stopping both reach the watch pages.
     const watching = await page.locator('#bc-viewers li').count();
     assert.equal(watching, Object.keys(viewers).length);

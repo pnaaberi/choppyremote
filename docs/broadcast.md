@@ -46,8 +46,10 @@ Owner's browser (ChoppyRemote page)                 Viewer's browser (anywhere)
   unix:%t/choppyremote-broadcast/public.sock`; Stop, the owner page closing or going silent, or the
   relay starting or stopping runs `tailscale funnel --https=10000 off`. A failed "off" is retried every
   30 seconds until it works. No other Serve or Funnel route is touched.
-- **Viewers do not learn private addresses.** The owner page sends viewers no host candidates (LAN
-  and tailnet addresses) and blanks the local address inside the public (STUN) ones.
+- **Viewers learn no tailnet address.** The owner page sends viewers its home-network (private IPv4)
+  address, which a viewer on the same home network needs because most routers do not loop a
+  connection to their own public address back, and the public address STUN found. Tailnet and any
+  other addresses are left out, and the local address inside the public candidates is blanked.
 - **Remove** disconnects someone, but the link still works for them; **New link** keeps them out.
 - **The link** is `https://HOST:10000/#SECRET` (144 random bits). The secret is in the fragment, so
   browsers never send it in a request line, a referrer or a log; the watch page sends it inside the

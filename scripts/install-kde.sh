@@ -114,6 +114,10 @@ old=$(activate_release "$version")
 systemctl --user enable --quiet "$GATEWAY_UNIT" "$KRFB_UNIT"
 systemctl --user enable --now --quiet "$WATCH_TIMER"
 systemctl --user restart "$GATEWAY_UNIT"
+# The broadcast relay runs from the same release; restart it too when installed.
+if systemctl --user is-enabled --quiet choppyremote-stream.service 2>/dev/null; then
+    systemctl --user restart choppyremote-stream.service
+fi
 # krfb is restarted only when its own unit or script changed: a restart drops
 # viewers, and until the permission is remembered KDE asks again at the screen.
 if [ $krfb_changed = yes ]; then

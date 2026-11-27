@@ -16,6 +16,14 @@
     <!-- muted until the viewer clicks Watch: browsers only play sound after a click. -->
     <video class="video" id="video" playsinline autoplay muted disablepictureinpicture></video>
 
+    <!-- The broadcaster paused: nothing of their screen arrives; this covers the last frame. -->
+    <div class="paused" id="paused" role="status" hidden>
+      <p class="paused-title">The broadcaster has paused the screen sharing</p>
+      <p class="paused-note" id="paused-note" hidden></p>
+      <p class="paused-help">The picture comes back here when they resume. You can still hear them.</p>
+    </div>
+    <p class="banner" id="banner" role="status" hidden></p>
+
     <section class="card" id="card" aria-labelledby="card-title">
       <h1 class="card-title" id="card-title">Live screen</h1>
       <p class="card-text" id="card-text">You are invited to watch someone's screen and hear them talk. You can only watch; nothing you do here reaches their computer.</p>

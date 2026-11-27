@@ -104,6 +104,9 @@ fi
 old=$(activate_release "$version")
 systemctl --user enable --quiet "$VNC_UNIT" "$GATEWAY_UNIT"
 systemctl --user restart "$GATEWAY_UNIT"
+if systemctl --user is-enabled --quiet choppyremote-stream.service 2>/dev/null; then
+    systemctl --user restart choppyremote-stream.service
+fi
 if ! systemctl --user is-active --quiet "$VNC_UNIT"; then
     systemctl --user start "$VNC_UNIT"
 elif [ $vnc_changed = yes ]; then

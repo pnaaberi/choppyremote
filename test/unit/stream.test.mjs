@@ -12,7 +12,7 @@ import WebSocket from 'ws';
 import { validateConfig } from '../../gateway/config.mjs';
 import { createGateway } from '../../gateway/server.mjs';
 import { ConfigError, validateStreamConfig } from '../../stream/config.mjs';
-import { cleanName, createStreamServer, VIEWER_CLOSE } from '../../stream/server.mjs';
+import { cleanName, cleanNotice, createStreamServer, VIEWER_CLOSE } from '../../stream/server.mjs';
 
 const BASE = {
   listen: { host: '127.0.0.1', port: 3591 },
@@ -296,6 +296,42 @@ describe('broadcast relay', () => {
     late.send({ type: 'join', token: secretOf(closedState) });
     assert.equal((await late.closed).code, VIEWER_CLOSE.closedToNew);
     assert.equal(a.client.socket.readyState, WebSocket.OPEN, 'people already watching stay');
+  });
+
+  test('pause and the message reach viewers, late joiners too, and end with the broadcast', async () => {
+    await startLive();
+    const first = await joinedViewer('First');
+    owner.send({ type: 'pause', paused: true });
+    assert.deepEqual(await first.client.next((message) => message.type === 'status'), { type: 'status', paused: true, notice: '' });
+    owner.send({ type: 'notice', text: '  Back in\n5 minutes \u0000' + 'x'.repeat(300) });
+    const status = await first.client.next((message) => message.type === 'status');
+    assert.equal(status.paused, true);
+    assert.ok(status.notice.startsWith('Back in 5 minutes'));
+    assert.equal(status.notice.length, 200);
+
+    owner.send({ type: 'admit', open: true });
+    const state = await owner.next((message) => message.type === 'state' && message.paused);
+    const late = viewer();
+    await late.open;
+    late.send({ type: 'join', token: secretOf(state) });
+    const joined = await late.next((message) => message.type === 'joined');
+    assert.equal(joined.paused, true, 'a late joiner learns the screen is paused');
+    assert.equal(joined.notice, status.notice);
+
+    owner.send({ type: 'stop' });
+    const after = await owner.next((message) => message.type === 'state' && !message.live);
+    assert.equal(after.paused, false);
+    assert.equal(after.notice, '');
+  });
+
+  test('viewers cannot pause or post messages', async () => {
+    await startLive();
+    for (const bad of [{ type: 'pause', paused: true }, { type: 'notice', text: 'hi' }]) {
+      const { client } = await joinedViewer();
+      client.send(bad);
+      assert.equal((await client.closed).code, VIEWER_CLOSE.protocol);
+    }
+    assert.equal(cleanNotice(42), '');
   });
 
   test('a new link removes everyone and the old link stops working', async () => {
