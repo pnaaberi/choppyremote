@@ -5,6 +5,8 @@
 // needs. The link's secret is in the address fragment, which browsers never
 // send to a server; the page passes it inside the signalling socket.
 
+import { createInk } from './ink.js';
+
 const stage = document.getElementById('stage');
 const video = document.getElementById('video');
 const card = document.getElementById('card');
@@ -20,6 +22,17 @@ const fullscreenButton = document.getElementById('fullscreen');
 const pausedBox = document.getElementById('paused');
 const pausedNote = document.getElementById('paused-note');
 const banner = document.getElementById('banner');
+
+const ink = createInk({
+  stage,
+  video,
+  canvas: document.getElementById('ink'),
+  cursorLayer: document.getElementById('cursors'),
+  tool: document.getElementById('tool'),
+  handle: document.getElementById('tool-handle'),
+  penButton: document.getElementById('pen'),
+  send: (message) => send(message),
+});
 
 const IDLE_MS = 2500;
 const NAME_KEY = 'live-screen-name';
@@ -46,6 +59,7 @@ let attempt = 0;
 function setState(state) {
   stage.dataset.state = state;
   controls.hidden = state !== 'watching';
+  ink.setWatching(state === 'watching');
   render();
 }
 
@@ -65,6 +79,7 @@ function applyStatus(next) {
     paused: next?.paused === true,
     notice: typeof next?.notice === 'string' ? next.notice : '',
   };
+  ink.configure({ interactive: next?.interactive !== false, overlay: next?.overlay === true, colour: next?.colour, paused: status.paused });
   render();
 }
 
@@ -84,6 +99,7 @@ function teardown() {
   pc?.close();
   pc = null;
   chain = Promise.resolve();
+  ink.reset();
   video.srcObject = null;
 }
 
@@ -163,6 +179,11 @@ function onMessage(message) {
       break;
     case 'ice':
       if (message.candidate) chain = chain.then(() => pc?.addIceCandidate(message.candidate)).catch(() => {});
+      break;
+    case 'pointer':
+    case 'ink':
+    case 'gone':
+      ink.message(message);
       break;
     default:
       break;

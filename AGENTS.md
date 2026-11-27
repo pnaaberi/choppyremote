@@ -76,7 +76,9 @@ prompt (`docs/security.md`, "Without Tailscale: local access").
   The one exception, asked for by the owner on 2026-11-27: the **broadcast relay** (`stream/`, `docs/broadcast.md`)
   turns Funnel on for its own port only while the owner runs a broadcast. It is a separate process that cannot
   reach the VNC socket, and viewers are receive-only. Never route Funnel to the gateway, never give the relay a
-  path to the desktop, and never let a viewer message do anything but join, answer or send ICE candidates.
+  path to the desktop, and never let a viewer message do anything but join, answer, send ICE candidates, or report a
+  pointer position or ink stroke that is only drawn (watch pages, the owner page, and the click-through on-screen
+  overlay in `overlay/`). Nothing a viewer sends may ever become input on the desktop.
 - Never put a reverse proxy or a tunnel service in front of the gateway, in either mode.
 - No password, token, e-mail address or clipboard text in the repository, bundles, URLs, logs or `localStorage`.
 - `devIdentity` in the gateway configuration is for localhost tests only, and still passes the allowlists; configuration validation enforces that.

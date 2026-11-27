@@ -100,6 +100,8 @@ writeFileSync(
     .replace('/assets/viewer.css', hashedOutput(viewerStyles, '.css')),
 );
 cpSync(join(root, 'web/public/favicon.svg'), join(streamPublicOut, 'favicon.svg'));
+// The on-screen overlay (Python, PyQt6) runs from the release folder.
+cpSync(join(root, 'overlay'), join(dist, 'overlay'), { recursive: true });
 
 for (const [entry, outfile] of [
   ['gateway/main.mjs', 'gateway.mjs'],

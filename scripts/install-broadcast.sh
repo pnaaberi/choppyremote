@@ -21,12 +21,14 @@ cd "$(dirname "$0")/.."
 . scripts/lib.sh
 
 STREAM_UNIT=choppyremote-stream.service
+OVERLAY_UNIT=choppyremote-overlay.service
 GATEWAY_UNIT=choppyremote-gateway.service
 STREAM_CONFIG="$HOME/.config/choppyremote/stream.json"
 FUNNEL_PORT=10000
 runtime="/run/user/$(id -u)/choppyremote-broadcast"
 owner_socket="$runtime/owner.sock"
 public_socket="$runtime/public.sock"
+overlay_socket="$runtime/overlay.sock"
 
 set_gateway_broadcast() {
     [ -f "$CONFIG.bak-broadcast" ] || cp -p "$CONFIG" "$CONFIG.bak-broadcast"
@@ -46,7 +48,7 @@ PY
 }
 
 if [ "${1:-}" = --remove ]; then
-    systemctl --user disable --now --quiet "$STREAM_UNIT" 2>/dev/null || true
+    systemctl --user disable --now --quiet "$OVERLAY_UNIT" "$STREAM_UNIT" 2>/dev/null || true
     tailscale funnel --https="$FUNNEL_PORT" off >/dev/null 2>&1 || true
     set_gateway_broadcast ""
     systemctl --user restart "$GATEWAY_UNIT"
@@ -97,17 +99,24 @@ fi
 
 # Releases before the sandboxed unit listened on a loopback port, which the
 # unit (no network) no longer allows: move such a file to the socket.
-python3 - "$STREAM_CONFIG" "$public_socket" <<'PY'
+python3 - "$STREAM_CONFIG" "$public_socket" "$overlay_socket" <<'PY'
 import json, sys
-path, socket = sys.argv[1:3]
+path, socket, overlay = sys.argv[1:4]
 with open(path) as f:
     config = json.load(f)
+changed = False
 if "socket" not in config.get("listen", {}):
     config["listen"] = {"socket": socket}
+    changed = True
+    print(f"moved the relay in {path} to {socket}")
+if "overlaySocket" not in config:
+    config["overlaySocket"] = overlay
+    changed = True
+    print(f"added the on-screen overlay socket to {path}")
+if changed:
     with open(path, "w") as f:
         json.dump(config, f, indent=2)
         f.write("\n")
-    print(f"moved the relay in {path} to {socket}")
 PY
 
 if render_unit "deploy/$STREAM_UNIT" "$STREAM_UNIT" -e "s#/usr/bin/node #$node #"; then
@@ -115,6 +124,16 @@ if render_unit "deploy/$STREAM_UNIT" "$STREAM_UNIT" -e "s#/usr/bin/node #$node #
 fi
 systemctl --user enable --quiet "$STREAM_UNIT"
 systemctl --user restart "$STREAM_UNIT"
+
+# The on-screen overlay needs a desktop session and PyQt6; without either,
+# Broadcast works and viewers' cursors show only on their pages.
+if [ -n "$(systemctl --user show-environment | sed -n 's/^DISPLAY=//p')" ] && python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
+    if render_unit "deploy/$OVERLAY_UNIT" "$OVERLAY_UNIT" -e 's#^$##'; then systemctl --user daemon-reload; fi
+    systemctl --user enable --quiet "$OVERLAY_UNIT"
+    systemctl --user restart "$OVERLAY_UNIT"
+else
+    warn "no desktop session or no PyQt6: viewers' cursors will not show on this screen ($(package_command) python-pyqt6)"
+fi
 
 if ! python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("broadcast") else 1)' "$CONFIG"; then
     set_gateway_broadcast "$owner_socket"

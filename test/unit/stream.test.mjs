@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -302,7 +303,9 @@ describe('broadcast relay', () => {
     await startLive();
     const first = await joinedViewer('First');
     owner.send({ type: 'pause', paused: true });
-    assert.deepEqual(await first.client.next((message) => message.type === 'status'), { type: 'status', paused: true, notice: '' });
+    const pausedStatus = await first.client.next((message) => message.type === 'status');
+    assert.equal(pausedStatus.paused, true);
+    assert.equal(pausedStatus.notice, '');
     owner.send({ type: 'notice', text: '  Back in\n5 minutes \u0000' + 'x'.repeat(300) });
     const status = await first.client.next((message) => message.type === 'status');
     assert.equal(status.paused, true);
@@ -569,5 +572,149 @@ describe('Funnel switch', () => {
     await funnel.off();
     assert.equal(funnel.status().state, 'error', 'a real failure is shown to the owner');
     funnel.close();
+  });
+});
+
+describe('cursors and ink', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cmr-ink-'));
+  const origin = 'https://pc.example.ts.net:10000';
+  const sockets = {
+    owner: join(directory, 'owner.sock'),
+    public: join(directory, 'public.sock'),
+    overlay: join(directory, 'overlay.sock'),
+  };
+  let relay;
+  let owner;
+
+  function overlayClient() {
+    const socket = net.connect(sockets.overlay);
+    const lines = [];
+    const waiters = [];
+    let buffered = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk) => {
+      buffered += chunk;
+      let index;
+      while ((index = buffered.indexOf('\n')) >= 0) {
+        const message = JSON.parse(buffered.slice(0, index));
+        buffered = buffered.slice(index + 1);
+        lines.push(message);
+        for (const waiter of [...waiters]) if (waiter.match(message)) (waiters.splice(waiters.indexOf(waiter), 1), waiter.resolve(message));
+      }
+    });
+    return {
+      socket,
+      next: (match) => {
+        const found = lines.find(match);
+        if (found) return Promise.resolve(found);
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('overlay timed out')), 3000);
+          waiters.push({ match, resolve: (message) => (clearTimeout(timer), resolve(message)) });
+        });
+      },
+      say: (message) => socket.write(`${JSON.stringify(message)}\n`),
+    };
+  }
+
+  async function joinViewer(name) {
+    owner.send({ type: 'admit', open: true });
+    const state = await owner.next((message) => message.type === 'state');
+    const client = watch(new WebSocket(`ws+unix://${sockets.public}:/live`, { origin }));
+    await client.open;
+    client.send({ type: 'join', token: new URL(state.link).hash.slice(1), name });
+    const joined = await client.next((message) => message.type === 'joined');
+    return { client, joined };
+  }
+
+  before(async () => {
+    mkdirSync(join(directory, 'public'));
+    writeFileSync(join(directory, 'public', 'index.html'), '<!doctype html>');
+    relay = createStreamServer({
+      config: validateStreamConfig({ listen: { socket: sockets.public }, publicOrigin: origin, ownerSocket: sockets.owner, overlaySocket: sockets.overlay }),
+      publicDirectory: join(directory, 'public'),
+      version: 'test',
+      log: () => {},
+    });
+    await relay.listen();
+    owner = watch(new WebSocket(`ws+unix://${sockets.owner}:/owner`));
+    await owner.next((message) => message.type === 'state');
+    owner.send({ type: 'start' });
+    await owner.next((message) => message.type === 'state' && message.live);
+  });
+
+  after(async () => {
+    owner.socket.close();
+    await relay.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  test('a cursor and ink reach the owner, the overlay and the other viewers, with name and colour', async () => {
+    const overlay = overlayClient();
+    owner.send({ type: 'surface', width: 1920, height: 1080, displaySurface: 'monitor' });
+    assert.deepEqual((await overlay.next((m) => m.type === 'surface' && m.surface)).surface, { width: 1920, height: 1080, displaySurface: 'monitor' });
+
+    const ann = await joinViewer('Ann');
+    const bob = await joinViewer('Bob');
+    assert.notEqual(ann.joined.colour, bob.joined.colour);
+    assert.equal(ann.joined.interactive, true);
+
+    ann.client.send({ type: 'pointer', x: 0.25, y: 0.5 });
+    const seen = await bob.client.next((m) => m.type === 'pointer');
+    assert.deepEqual({ name: seen.name, x: seen.x, y: seen.y, colour: seen.colour }, { name: 'Ann', x: 0.25, y: 0.5, colour: ann.joined.colour });
+    assert.equal((await owner.next((m) => m.type === 'pointer')).name, 'Ann');
+    assert.equal((await overlay.next((m) => m.type === 'pointer')).x, 0.25);
+
+    ann.client.send({ type: 'ink', stroke: 1, points: [[0.1, 0.1], [0.2, 0.25]], end: true });
+    const ink = await overlay.next((m) => m.type === 'ink');
+    assert.deepEqual(ink.points, [[0.1, 0.1], [0.2, 0.25]]);
+    assert.equal(ink.end, true);
+    assert.equal((await bob.client.next((m) => m.type === 'ink')).stroke, 1);
+
+    // The overlay found the screen: viewers are told the cursors are in the picture.
+    overlay.say({ type: 'showing', on: true });
+    assert.equal((await bob.client.next((m) => m.type === 'status' && m.overlay)).overlay, true);
+    overlay.socket.destroy();
+    assert.equal((await bob.client.next((m) => m.type === 'status' && m.overlay === false)).overlay, false);
+
+    ann.client.socket.close();
+    assert.equal((await bob.client.next((m) => m.type === 'gone')).viewer, ann.joined.viewer);
+    bob.client.socket.close();
+  });
+
+  test('bad cursors or ink end the connection; a flood is dropped, not punished', async () => {
+    for (const bad of [
+      { type: 'pointer', x: 2, y: 0 },
+      { type: 'pointer', x: 'a', y: 0 },
+      { type: 'ink', stroke: 1, points: Array.from({ length: 65 }, () => [0, 0]) },
+      { type: 'ink', stroke: -1, points: [[0, 0]] },
+      { type: 'ink', stroke: 1, points: [[0, 0, 0]] },
+    ]) {
+      const { client } = await joinViewer('Bad');
+      client.send(bad);
+      assert.equal((await client.closed).code, VIEWER_CLOSE.protocol, JSON.stringify(bad).slice(0, 50));
+    }
+    const { client } = await joinViewer('Fast');
+    const watcher = await joinViewer('Watcher');
+    for (let i = 0; i < 400; i += 1) client.send({ type: 'pointer', x: 0.5, y: i / 400 });
+    await sleep(300);
+    const received = watcher.client.messages.filter((m) => m.type === 'pointer').length;
+    assert.ok(received > 50 && received < 400, `some pointers dropped (${received})`);
+    assert.equal(client.socket.readyState, WebSocket.OPEN, 'the fast viewer stays');
+    client.socket.close();
+    watcher.client.socket.close();
+  });
+
+  test('the owner can stop viewers pointing and drawing', async () => {
+    const ann = await joinViewer('Ann');
+    const bob = await joinViewer('Bob');
+    owner.send({ type: 'interact', on: false });
+    assert.equal((await bob.client.next((m) => m.type === 'status' && m.interactive === false)).interactive, false);
+    ann.client.send({ type: 'pointer', x: 0.5, y: 0.5 });
+    await sleep(150);
+    assert.equal(bob.client.messages.filter((m) => m.type === 'pointer').length, 0);
+    owner.send({ type: 'interact', on: true });
+    await bob.client.next((m) => m.type === 'status' && m.interactive === true);
+    ann.client.socket.close();
+    bob.client.socket.close();
   });
 });

@@ -1,0 +1,23 @@
+[Unit]
+Description=ChoppyRemote: broadcast overlay (viewers' cursors and ink on the shared screen)
+Documentation=file://%h/services/web/choppyremote/docs/broadcast.md
+PartOf=graphical-session.target
+After=graphical-session.target choppyremote-stream.service
+
+[Service]
+Type=simple
+# XWayland: a Wayland client cannot stay above other windows or let input
+# through by itself. DISPLAY and XAUTHORITY come from the session.
+Environment=QT_QPA_PLATFORM=xcb
+ExecStart=/usr/bin/python3 -I %h/services/web/choppyremote/current/overlay/choppyremote-overlay.py \
+    --socket %t/choppyremote-broadcast/overlay.sock
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=256M
+
+[Install]
+WantedBy=graphical-session.target

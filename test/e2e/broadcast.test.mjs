@@ -306,6 +306,62 @@ describe('Broadcast', () => {
     await context.close();
   });
 
+  test('viewers point and draw with fading ink; the owner can turn it off', async () => {
+    const context = await owner.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(fakeScreenCapture);
+    const page = await context.newPage();
+    await page.goto(`${stack.origin}/#app-broadcast`);
+    await until(() => page.locator('#pop-broadcast').isVisible(), 'the Broadcast panel is open');
+    await page.locator('#bc-start').click();
+    await until(async () => (await page.locator('#bc-state').getAttribute('data-tone')) === 'ok', 'live');
+    const link = await page.locator('#bc-link').inputValue();
+
+    const open = async (name) => {
+      const viewerContext = await viewers.firefox.newContext({ viewport: { width: 960, height: 600 } });
+      const watch = await viewerContext.newPage();
+      await watch.goto(link);
+      await watch.locator('#name').fill(name);
+      await watch.locator('#watch').click();
+      await until(async () => (await watch.locator('#stage').getAttribute('data-state')) === 'watching', `${name} watching`, 20_000);
+      await until(() => watch.locator('#video').evaluate((video) => video.videoWidth > 0), `${name} has frames`);
+      return { watch, viewerContext };
+    };
+    const ann = await open('Ann');
+    const bob = await open('Bob');
+    assert.equal(await ann.watch.locator('#tool').isVisible(), true, 'the pen tool floats on the picture');
+
+    // Ann points: Bob sees her cursor with her name.
+    await ann.watch.mouse.move(480, 300);
+    await ann.watch.mouse.move(500, 310);
+    await until(() => bob.watch.locator('.cursor .cursor-name', { hasText: 'Ann' }).isVisible(), 'Bob sees Ann\'s cursor');
+
+    // Ann draws: Bob's ink layer gets coloured pixels, which fade away.
+    await ann.watch.locator('#pen').click();
+    await ann.watch.mouse.move(300, 200);
+    await ann.watch.mouse.down();
+    for (let i = 0; i <= 20; i += 1) await ann.watch.mouse.move(300 + i * 15, 200 + i * 5);
+    await ann.watch.mouse.up();
+    const inked = () =>
+      bob.watch.locator('#ink').evaluate((canvas) => {
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        let count = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i] > 100) count += 1;
+        return count;
+      });
+    await until(async () => (await inked()) > 200, 'Bob sees Ann\'s ink');
+    if (SHOTS) await bob.watch.screenshot({ path: join(root, 'test-results', 'broadcast-ink.png') });
+    await until(async () => (await inked()) === 0, 'the ink disappears', 8000);
+
+    // The owner turns it off: the tool goes, cursors go.
+    await page.locator('#bc-interact').uncheck();
+    await until(async () => !(await ann.watch.locator('#tool').isVisible()), 'the pen tool is gone');
+    assert.equal(await bob.watch.locator('.cursor').count(), 0);
+
+    await page.locator('#bc-stop').click();
+    for (const viewer of [ann, bob]) await viewer.viewerContext.close();
+    await context.close();
+  });
+
   test('a link without its secret explains itself', async () => {
     const context = await viewers.firefox.newContext();
     const watch = await context.newPage();

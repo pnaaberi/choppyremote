@@ -19,6 +19,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import { WebSocketServer } from 'ws';
 
 import { createRateLimiter } from '../gateway/access.mjs';
@@ -38,6 +39,11 @@ const JOIN_TIMEOUT_MS = 3_000;
 const MAX_UNJOINED_SOCKETS = 50;
 const VIEWER_MESSAGE_BUDGET = { max: 400, windowSeconds: 60 };
 const KEEPALIVE_INTERVAL_MS = 25_000;
+// Cursors and ink: frequent, small, and dropped (not punished) beyond this.
+const INTERACTION_RATE = { perSecond: 60, burst: 120 };
+const MAX_INK_POINTS = 64;
+// One colour per viewer, readable on dark and light charts.
+const VIEWER_COLOURS = ['#ff6b6b', '#ffd166', '#06d6a0', '#4cc9f0', '#c77dff', '#f78c6b', '#a3e635', '#f472b6'];
 
 // Close codes the watch page understands.
 export const VIEWER_CLOSE = Object.freeze({
@@ -99,6 +105,39 @@ function isCandidate(value) {
   return true;
 }
 
+function isUnit(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+// A pointer at (x, y) as fractions of the shared picture, or null: left it.
+function readPointer(message) {
+  if (message.x === null) return { x: null, y: null };
+  return isUnit(message.x) && isUnit(message.y) ? { x: message.x, y: message.y } : undefined;
+}
+
+// A piece of one ink stroke: up to 64 points, fractions of the picture.
+function readInk(message) {
+  const { stroke, points, end } = message;
+  if (!Number.isInteger(stroke) || stroke < 0 || stroke > 1_000_000) return undefined;
+  if (!Array.isArray(points) || points.length > MAX_INK_POINTS || (points.length === 0 && end !== true)) return undefined;
+  if (!points.every((point) => Array.isArray(point) && point.length === 2 && isUnit(point[0]) && isUnit(point[1]))) return undefined;
+  return { stroke, points: points.map(([x, y]) => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4]), end: end === true };
+}
+
+// Tokens per second, for messages that are dropped rather than refused.
+function createBucket({ perSecond, burst }, now = Date.now) {
+  let tokens = burst;
+  let last = now();
+  return function take() {
+    const time = now();
+    tokens = Math.min(burst, tokens + ((time - last) / 1000) * perSecond);
+    last = time;
+    if (tokens < 1) return false;
+    tokens -= 1;
+    return true;
+  };
+}
+
 function isSdp(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_SDP_LENGTH;
 }
@@ -151,6 +190,14 @@ export function createHub({ config, funnel, log }) {
   // owner's page also stops sending it), and an optional message.
   let paused = false;
   let notice = '';
+  // Viewers may point and draw (the owner can turn it off), what is shared
+  // (from the owner page, so the overlay finds the right screen), and
+  // whether the overlay draws cursors on that screen (then they are in the
+  // picture and viewers do not draw each other's).
+  let interactive = true;
+  let surface = null;
+  let overlayShowing = false;
+  const overlays = new Set(); // sockets of on-screen overlays
   let secret = newSecret();
   let nextViewer = 1;
   const viewers = new Map(); // id → { id, name, joinedAt, webSocket }
@@ -166,9 +213,11 @@ export function createHub({ config, funnel, log }) {
       open,
       paused,
       notice,
+      interactive,
+      overlay: overlayShowing,
       link: link(),
       maxViewers: config.maxViewers,
-      viewers: [...viewers.values()].map(({ id, name, joinedAt }) => ({ id, name, joinedAt })),
+      viewers: [...viewers.values()].map(({ id, name, colour, joinedAt }) => ({ id, name, colour, joinedAt })),
       funnel: funnel.status(),
       iceServers: config.iceServers,
       shareHostCandidates: config.shareHostCandidates,
@@ -185,6 +234,8 @@ export function createHub({ config, funnel, log }) {
     viewers.delete(id);
     viewer.webSocket.close(code, reason);
     tellOwner({ type: 'viewer-left', viewer: id });
+    tellOverlays({ type: 'gone', viewer: id });
+    tellViewers({ type: 'gone', viewer: id });
     log(`viewer-left id=${id} reason=${reason} watching=${viewers.size}`);
     return true;
   }
@@ -194,7 +245,70 @@ export function createHub({ config, funnel, log }) {
   }
 
   function viewerStatus() {
-    return { type: 'status', paused, notice };
+    return { type: 'status', paused, notice, interactive, overlay: overlayShowing };
+  }
+
+  function tellOverlays(message) {
+    const line = `${JSON.stringify(message)}\n`;
+    for (const socket of overlays) if (!socket.destroyed) socket.write(line);
+  }
+
+  function attachOverlay(socket) {
+    overlays.add(socket);
+    socket.write(`${JSON.stringify({ type: 'surface', surface: live ? surface : null })}\n`);
+    socket.write(`${JSON.stringify({ type: 'interactive', on: interactive })}\n`);
+    let buffered = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk) => {
+      buffered += chunk;
+      if (buffered.length > 4096) return socket.destroy();
+      let index;
+      while ((index = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, index);
+        buffered = buffered.slice(index + 1);
+        try {
+          const message = JSON.parse(line);
+          // The overlay says whether it found the shared screen and draws on it.
+          if (message?.type === 'showing') setOverlayShowing(message.on === true);
+        } catch {
+          return socket.destroy();
+        }
+      }
+    });
+    const detach = () => {
+      overlays.delete(socket);
+      if (overlays.size === 0) setOverlayShowing(false);
+    };
+    socket.on('close', detach);
+    socket.on('error', () => socket.destroy());
+  }
+
+  function setOverlayShowing(on) {
+    if (overlayShowing === on) return;
+    overlayShowing = on;
+    log(`overlay-${on ? 'showing' : 'hidden'}`);
+    tellViewers(viewerStatus());
+    tellOwner(state());
+  }
+
+  // One viewer's cursor or ink, to the owner page, the overlay and the
+  // other viewers, tagged with that viewer's name and colour.
+  function viewerInteraction(viewer, message) {
+    if (!viewers.has(viewer.id) || !live || !interactive) return true;
+    let out;
+    if (message.type === 'pointer') {
+      const pointer = readPointer(message);
+      if (!pointer) return false;
+      out = { type: 'pointer', viewer: viewer.id, name: viewer.name, colour: viewer.colour, ...pointer };
+    } else {
+      const ink = readInk(message);
+      if (!ink) return false;
+      out = { type: 'ink', viewer: viewer.id, name: viewer.name, colour: viewer.colour, ...ink };
+    }
+    tellOwner(out);
+    tellOverlays(out);
+    for (const other of viewers.values()) if (other !== viewer) send(other.webSocket, out);
+    return true;
   }
 
   function tellViewers(message) {
@@ -206,6 +320,8 @@ export function createHub({ config, funnel, log }) {
     live = false;
     paused = false;
     notice = '';
+    surface = null;
+    tellOverlays({ type: 'surface', surface: null });
     dropAllViewers(VIEWER_CLOSE.ended, 'ended');
     funnel.off();
     log(`broadcast-stopped reason=${reason}`);
@@ -263,6 +379,20 @@ export function createHub({ config, funnel, log }) {
         notice = cleanNotice(message.text);
         tellViewers(viewerStatus());
         break;
+      case 'interact':
+        interactive = message.on === true;
+        tellViewers(viewerStatus());
+        tellOverlays({ type: 'interactive', on: interactive });
+        log(`interaction-${interactive ? 'on' : 'off'}`);
+        break;
+      case 'surface': {
+        // What the owner shares: its size in pixels and its kind.
+        const { width, height, displaySurface } = message;
+        const valid = Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 && width <= 16384 && height <= 16384;
+        surface = valid ? { width, height, displaySurface: typeof displaySurface === 'string' ? displaySurface.slice(0, 16) : '' } : null;
+        tellOverlays({ type: 'surface', surface });
+        return;
+      }
       case 'kick':
         dropViewer(message.viewer, VIEWER_CLOSE.removed, 'removed');
         break;
@@ -287,7 +417,8 @@ export function createHub({ config, funnel, log }) {
     if (!open) return { refuse: VIEWER_CLOSE.closedToNew, reason: 'closed' };
     if (viewers.size >= config.maxViewers) return { refuse: VIEWER_CLOSE.full, reason: 'full' };
     const id = `v${nextViewer++}`;
-    const viewer = { id, name: cleanName(message.name, `Viewer ${id.slice(1)}`), joinedAt: Date.now(), webSocket };
+    const colour = VIEWER_COLOURS[(nextViewer - 2) % VIEWER_COLOURS.length];
+    const viewer = { id, name: cleanName(message.name, `Viewer ${id.slice(1)}`), colour, joinedAt: Date.now(), webSocket };
     viewers.set(id, viewer);
     log(`viewer-joined id=${id} watching=${viewers.size}`);
     tellOwner({ type: 'viewer-joined', viewer: id, name: viewer.name });
@@ -312,6 +443,8 @@ export function createHub({ config, funnel, log }) {
     if (viewers.get(viewer.id)?.webSocket !== viewer.webSocket) return;
     viewers.delete(viewer.id);
     tellOwner({ type: 'viewer-left', viewer: viewer.id });
+    tellOverlays({ type: 'gone', viewer: viewer.id });
+    tellViewers({ type: 'gone', viewer: viewer.id });
     tellOwner(state());
     log(`viewer-left id=${viewer.id} reason=closed watching=${viewers.size}`);
   }
@@ -324,9 +457,12 @@ export function createHub({ config, funnel, log }) {
     ownerMessage,
     join,
     viewerMessage,
+    viewerInteraction,
+    attachOverlay,
     viewerClosed,
     shutdown() {
       stop('relay-stopping');
+      for (const socket of overlays) socket.destroy();
       if (owner) owner.close(OWNER_CLOSE.stopping, 'relay-stopping');
     },
     get live() {
@@ -392,6 +528,7 @@ export function createStreamServer({ config, publicDirectory, version, log = con
     let viewer = null;
     let alive = true;
     const allowMessage = createRateLimiter(VIEWER_MESSAGE_BUDGET);
+    const allowInteraction = createBucket(INTERACTION_RATE);
     const leaveUnjoined = () => {
       if (!viewer && unjoined > 0) unjoined -= 1;
     };
@@ -406,9 +543,15 @@ export function createStreamServer({ config, publicDirectory, version, log = con
     });
 
     webSocket.on('message', (data, isBinary) => {
-      if (!allowMessage('viewer').ok) return webSocket.close(VIEWER_CLOSE.protocol, 'too-many-messages');
       const message = parse(data, isBinary);
       if (!message) return webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
+      // Cursors and ink have their own allowance; beyond it they are dropped.
+      if (viewer && (message.type === 'pointer' || message.type === 'ink')) {
+        if (!allowInteraction()) return;
+        if (!hub.viewerInteraction(viewer, message)) webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
+        return;
+      }
+      if (!allowMessage('viewer').ok) return webSocket.close(VIEWER_CLOSE.protocol, 'too-many-messages');
 
       if (!viewer) {
         if (message.type !== 'join') return webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
@@ -423,7 +566,7 @@ export function createStreamServer({ config, publicDirectory, version, log = con
         }
         unjoined -= 1;
         viewer = result.viewer;
-        send(webSocket, { type: 'joined', iceServers: config.iceServers, paused: result.status.paused, notice: result.status.notice });
+        send(webSocket, { ...result.status, type: 'joined', iceServers: config.iceServers, viewer: viewer.id, colour: viewer.colour });
         return;
       }
       if (!hub.viewerMessage(viewer, message)) webSocket.close(VIEWER_CLOSE.protocol, 'protocol');
@@ -452,8 +595,22 @@ export function createStreamServer({ config, publicDirectory, version, log = con
     webSocket.on('error', () => webSocket.terminate());
   });
 
+  // ----- overlay side (local only) -----
+
+  const overlayServer = config.overlaySocket ? net.createServer((socket) => hub.attachOverlay(socket)) : null;
+
   async function listen() {
     rmSync(config.ownerSocket, { force: true });
+    if (overlayServer) {
+      rmSync(config.overlaySocket, { force: true });
+      await new Promise((resolve, reject) => {
+        overlayServer.once('error', reject);
+        overlayServer.listen(config.overlaySocket, () => {
+          overlayServer.off('error', reject);
+          resolve();
+        });
+      });
+    }
     if (config.listen.socket) rmSync(config.listen.socket, { force: true });
     await new Promise((resolve, reject) => {
       ownerServer.once('error', reject);
@@ -481,6 +638,10 @@ export function createStreamServer({ config, publicDirectory, version, log = con
     await funnel.off();
     funnel.close();
     for (const client of viewerSockets.clients) client.close(VIEWER_CLOSE.stopping, 'relay-stopping');
+    if (overlayServer) {
+      overlayServer.close();
+      rmSync(config.overlaySocket, { force: true });
+    }
     await Promise.all(
       [publicServer, ownerServer].map(
         (server) =>

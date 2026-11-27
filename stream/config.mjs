@@ -87,6 +87,18 @@ export function validateStreamConfig(raw) {
     throw new ConfigError('ownerSocket must be an absolute path for the unix socket the gateway connects to');
   }
   if (raw.ownerSocket === publicListen.socket) throw new ConfigError('ownerSocket and listen.socket must differ');
+  // The on-screen overlay (overlay/) reads viewers' cursors and ink here.
+  // Optional; local only, like the owner socket.
+  let overlaySocket = null;
+  if (raw.overlaySocket !== undefined && raw.overlaySocket !== null) {
+    if (typeof raw.overlaySocket !== 'string' || !isAbsolute(raw.overlaySocket)) {
+      throw new ConfigError('overlaySocket must be an absolute path');
+    }
+    if ([raw.ownerSocket, publicListen.socket].includes(raw.overlaySocket)) {
+      throw new ConfigError('overlaySocket must differ from the other sockets');
+    }
+    overlaySocket = raw.overlaySocket;
+  }
 
   // funnel: { port } turns Tailscale Funnel on for exactly that port while a
   // broadcast runs, and off again when it stops. Absent: nothing is managed
@@ -120,6 +132,7 @@ export function validateStreamConfig(raw) {
     listen: publicListen,
     publicOrigin: origin.origin,
     ownerSocket: raw.ownerSocket,
+    overlaySocket,
     funnel,
     maxViewers,
     iceServers: validateIceServers(raw.iceServers ?? DEFAULTS.iceServers),

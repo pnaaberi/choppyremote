@@ -66,6 +66,9 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     noticeClear: byId('bc-notice-clear'),
     noticeShown: byId('bc-notice-shown'),
     noticeBox: byId('bc-notice-box'),
+    interactBox: byId('bc-interact-box'),
+    interact: byId('bc-interact'),
+    interactHelp: byId('bc-interact-help'),
     pickHint: byId('bc-pick-hint'),
     preview: byId('bc-preview'),
     warning: byId('bc-warning'),
@@ -413,6 +416,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
       screen = captured;
       await connect();
       send({ type: 'start' });
+      sendSurface();
     } catch (error) {
       if (mine !== generation) return; // cancelled while the picker was open
       showGuide(false);
@@ -442,6 +446,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
       const [track] = next.getVideoTracks();
       if (!paused) await Promise.all([...peers.values()].map((peer) => peer.video.sender.replaceTrack(track)));
       for (const old of previous.getTracks()) old.stop();
+      sendSurface();
     } catch {
       // Cancelled in the picker: keep sharing what was shared.
       showGuide(false);
@@ -486,6 +491,13 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     render();
   }
   ui.pause.addEventListener('click', () => setPaused(!paused));
+  ui.interact.addEventListener('change', () => send({ type: 'interact', on: ui.interact.checked }));
+
+  // What is shared, so the on-screen overlay finds that screen.
+  function sendSurface() {
+    const settings = screen?.getVideoTracks()[0]?.getSettings?.() ?? {};
+    send({ type: 'surface', width: Math.round(settings.width ?? 0), height: Math.round(settings.height ?? 0), displaySurface: settings.displaySurface ?? '' });
+  }
 
   function sendNotice(text) {
     send({ type: 'notice', text });
@@ -568,6 +580,11 @@ export function createBroadcast({ notice, host, onLiveChange }) {
 
     ui.liveControls.hidden = !isLive;
     ui.noticeBox.hidden = !isLive;
+    ui.interactBox.hidden = !isLive;
+    ui.interact.checked = relay?.interactive ?? true;
+    ui.interactHelp.textContent = relay?.overlay
+      ? 'Their cursors and fading ink, with their names, show on your screen and to each other.'
+      : 'Their cursors and fading ink, with their names, show to each other. On your own screen they appear while the ChoppyRemote overlay runs and a whole screen is shared.';
     ui.pause.textContent = paused ? 'Resume screen' : 'Pause screen';
     ui.pause.setAttribute('aria-pressed', String(paused));
     ui.pauseHelp.hidden = !(isLive && paused);

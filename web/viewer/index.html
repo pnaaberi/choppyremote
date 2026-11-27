@@ -16,6 +16,10 @@
     <!-- muted until the viewer clicks Watch: browsers only play sound after a click. -->
     <video class="video" id="video" playsinline autoplay muted disablepictureinpicture></video>
 
+    <!-- Ink and other viewers' cursors, drawn over the picture. -->
+    <canvas class="ink" id="ink" aria-hidden="true"></canvas>
+    <div class="cursors" id="cursors" aria-hidden="true"></div>
+
     <!-- The broadcaster paused: nothing of their screen arrives; this covers the last frame. -->
     <div class="paused" id="paused" role="status" hidden>
       <p class="paused-title">The broadcaster has paused the screen sharing</p>
@@ -34,6 +38,16 @@
       </form>
       <button class="button" id="retry" type="button" hidden>Try again</button>
     </section>
+
+    <!-- Floating pen: drag it by its handle. Ink fades after a few seconds. -->
+    <div class="tool" id="tool" role="toolbar" aria-label="Pen" hidden>
+      <span class="tool-handle" id="tool-handle" aria-hidden="true">⋮⋮</span>
+      <button class="tool-button" id="pen" type="button" aria-pressed="false" title="Pen (P): draw with disappearing ink">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5 13.5 5.5 6 13H3v-3z"/><path d="m9 4 3 3"/></svg>
+        <span class="tool-label">Pen</span>
+      </button>
+      <span class="tool-swatch" id="swatch" aria-hidden="true"></span>
+    </div>
 
     <div class="controls" id="controls" hidden>
       <span class="live" id="live-label"><span class="live-dot" aria-hidden="true"></span>Live</span>

@@ -58,6 +58,24 @@ Owner's browser (ChoppyRemote page)                 Viewer's browser (anywhere)
 - **The broadcast ends when the owner page closes** or its connection drops. A second owner page takes
   over and the first is told.
 
+## Pause, messages, cursors and ink
+
+- **Pause screen** stops sending the screen to everyone (the video sender drops its track: no pixels
+  leave the computer). Viewers see "The broadcaster has paused the screen sharing" on black and still
+  hear the microphone. **Message to viewers** shows one line (200 characters) on that screen or as a
+  banner over the picture; viewers who join later see both.
+- **Viewers point and draw.** The watch page sends its pointer and pen strokes as fractions of the
+  picture (at most 20 updates a second; beyond 60 a second they are dropped, malformed ones end the
+  connection). A floating, draggable tool turns the pen on (`P`, `Esc` off); ink fades after about three
+  seconds. Each viewer has a colour and their name next to the cursor.
+- **On the owner's screen** `choppyremote-overlay.service` (`overlay/`, Python with PyQt6, run under
+  XWayland) reads the relay's local `overlay.sock` and draws the same cursors and ink in a click-through,
+  always-on-top window over the shared screen. It covers a screen only when a whole screen is shared and
+  its size matches; a shared window gets no overlay. Being on the shared screen, the overlay is part of
+  the picture, so the relay tells watch pages and they stop drawing each other's cursors and ink.
+- **Let viewers point and draw** in the Broadcast panel turns all of it off: the relay drops the
+  messages, the overlay clears, and the watch pages hide the tool.
+
 ## Limits
 
 - **Every viewer is a separate upload** from the owner's computer (about 1–8 Mbit/s each, depending on
