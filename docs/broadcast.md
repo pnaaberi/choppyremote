@@ -76,10 +76,24 @@ Owner's browser (ChoppyRemote page)                 Viewer's browser (anywhere)
 - **Let viewers point and draw** in the Broadcast panel turns all of it off: the relay drops the
   messages, the overlay clears, and the watch pages hide the tool.
 
+## Picture quality and bandwidth
+
+- **VP9 first.** The owner's page offers VP9, then AV1, VP8 and H.264 (Firefox sends H.264 at 720p at most);
+  each viewer's browser takes the first it can play. Measured on a chart in Firefox: a still 1080p chart costs about 0.06 Mbit/s in VP9
+  against 0.5 Mbit/s in VP8 (which also started at 720p), at the same quality. AV1 is smaller still but
+  older Macs and iPhones cannot play it, and Firefox sends a 4K screen at a lower size in AV1.
+- **Resolution before frame rate.** The capture asks for text detail (`contentHint 'detail'`) and the
+  sender for `maintain-resolution`: on a weak connection the picture gets choppier, never blurrier.
+  Up to 30 frames a second and 8 Mbit/s per viewer; a still screen sends almost nothing.
+- **What each viewer gets** shows in the viewer list: codec, picture size and current bitrate, for
+  example `Watching · VP9 · 1920×1080 · 0.1 Mbit/s`.
+- A 4K screen reaches Firefox viewers at about 2364×1330: Firefox announces that limit (`max-fs`) for
+  what it receives. Chrome and Safari announce no such limit.
+
 ## Limits
 
-- **Every viewer is a separate upload** from the owner's computer (about 1–8 Mbit/s each, depending on
-  how much the picture changes). `maxViewers` (default 5, at most 20) sets the cap.
+- **Every viewer is a separate upload** from the owner's computer (well under 1 Mbit/s for a still
+  chart, a few Mbit/s while it scrolls or pans). `maxViewers` (default 5, at most 20) sets the cap.
 - **Direct connections only (STUN, no relay server).** Most home and phone networks work. Some company
   networks and carrier NATs block direct WebRTC; the watch page then says it could not connect, and
   the owner's list shows "Could not connect". A TURN server in `iceServers` fixes that; none is set up.

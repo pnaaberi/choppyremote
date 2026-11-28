@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Broadcast quality:** VP9 is preferred (a still chart costs about an eighth of VP8's bandwidth at the
+  same quality and full resolution), the sender keeps resolution and drops frame rate when bandwidth is
+  short, and the viewer list shows each viewer's codec, picture size and bitrate.
+
 - **Broadcast** (`docs/broadcast.md`): show a screen or window, and your microphone, to people outside
   the tailnet through a read-only watch link that opens full screen in any browser. Started, stopped
   and controlled from the new Broadcast button: change screen, microphone on/off with a level meter,

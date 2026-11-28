@@ -11,6 +11,15 @@ import { byId, el, writeClipboard } from './dom.js';
 
 const VIDEO_BITRATE = 8_000_000; // charts are mostly still; text stays sharp
 const VIDEO_FRAME_RATE = 30;
+// Measured on chart-like content in Firefox: VP9 sends a still chart at full
+// resolution for about an eighth of VP8's bitrate, at the same quality. AV1
+// is smaller still, but older Macs and iPhones cannot play it, and in Firefox
+// it sends a 4K screen at a lower resolution. A viewer who can play neither
+// gets VP8. H.264 comes last: Firefox sends it at 1280×720 at most, and sends
+// nothing at all until its H.264 plugin has downloaded. Each viewer's browser
+// picks the first one it can play.
+const VIDEO_CODEC_ORDER = ['video/VP9', 'video/AV1', 'video/VP8', 'video/H264'];
+const STATS_MS = 2000;
 const PICKER_LATE_MS = 5000; // no answer from the picker by then: say where to look
 
 // What the page says when the browser refuses the screen. Silence here
@@ -191,6 +200,33 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     peer.chain = peer.chain.then(() => step(peer)).catch(() => {});
   }
 
+  // Puts the preferred codecs first; repair formats (rtx, red, fec) stay.
+  function preferCodecs(transceiver) {
+    const codecs = globalThis.RTCRtpSender?.getCapabilities?.('video')?.codecs;
+    if (!codecs || typeof transceiver.setCodecPreferences !== 'function') return;
+    const rank = (codec) => {
+      const at = VIDEO_CODEC_ORDER.indexOf(codec.mimeType);
+      return at === -1 ? VIDEO_CODEC_ORDER.length : at;
+    };
+    try {
+      transceiver.setCodecPreferences([...codecs].sort((a, b) => rank(a) - rank(b)));
+    } catch {
+      // The browser's own order still works.
+    }
+  }
+
+  // When the connection is short of bandwidth, lower the frame rate, never the
+  // resolution: small chart text must stay readable.
+  async function keepResolution(sender) {
+    try {
+      const parameters = sender.getParameters();
+      parameters.degradationPreference = 'maintain-resolution';
+      await sender.setParameters(parameters);
+    } catch {
+      // Not supported: contentHint 'detail' asks for the same where it works.
+    }
+  }
+
   function addPeer(id) {
     if (peers.has(id)) return;
     const pc = new RTCPeerConnection({ iceServers: relay?.iceServers ?? [] });
@@ -206,7 +242,8 @@ export function createBroadcast({ notice, host, onLiveChange }) {
     // The audio line exists from the start, so the microphone can be turned
     // on and off later without renegotiating.
     const audio = pc.addTransceiver(micTrack ?? 'audio', { direction: 'sendonly', streams: [outgoing] });
-    const peer = { pc, chain: Promise.resolve(), video, audio, state: 'connecting' };
+    preferCodecs(video);
+    const peer = { pc, chain: Promise.resolve(), video, audio, state: 'connecting', quality: null, sample: null };
     peers.set(id, peer);
 
     pc.addEventListener('icecandidate', (event) => {
@@ -219,6 +256,7 @@ export function createBroadcast({ notice, host, onLiveChange }) {
       renderViewers();
     });
     queue(id, async () => {
+      await keepResolution(video.sender);
       await pc.setLocalDescription(await pc.createOffer());
       send({ type: 'offer', viewer: id, sdp: pc.localDescription.sdp });
     });
@@ -520,6 +558,68 @@ export function createBroadcast({ notice, host, onLiveChange }) {
 
   const PEER_TEXT = { new: 'Connecting…', connecting: 'Connecting…', connected: 'Watching', disconnected: 'Connection unstable', failed: 'Could not connect', closed: 'Left' };
 
+  // What each viewer is getting: codec, picture size and bitrate.
+  async function measurePeer(peer) {
+    if (peer.state !== 'connected' || paused) {
+      peer.quality = null;
+      peer.sample = null;
+      return;
+    }
+    let report;
+    try {
+      report = await peer.video.sender.getStats();
+    } catch {
+      return;
+    }
+    let outbound = null;
+    const codecs = new Map();
+    report.forEach((entry) => {
+      if (entry.type === 'outbound-rtp' && entry.kind !== 'audio') outbound = entry;
+      if (entry.type === 'codec') codecs.set(entry.id, entry.mimeType);
+    });
+    if (!outbound) return;
+    const sample = { bytes: outbound.bytesSent ?? 0, at: outbound.timestamp ?? performance.now() };
+    const previous = peer.sample;
+    peer.sample = sample;
+    const seconds = previous ? (sample.at - previous.at) / 1000 : 0;
+    peer.quality = {
+      codec: (codecs.get(outbound.codecId) ?? '').replace(/^video\//, ''),
+      width: outbound.frameWidth ?? 0,
+      height: outbound.frameHeight ?? 0,
+      mbps: seconds > 0 ? ((sample.bytes - previous.bytes) * 8) / seconds / 1e6 : null,
+    };
+  }
+
+  function qualityText(quality) {
+    if (!quality) return '';
+    const parts = [];
+    if (quality.codec) parts.push(quality.codec);
+    if (quality.width && quality.height) parts.push(`${quality.width}×${quality.height}`);
+    if (quality.mbps !== null && quality.mbps >= 0) parts.push(`${quality.mbps < 0.1 ? '<0.1' : quality.mbps.toFixed(1)} Mbit/s`);
+    return parts.length ? ` · ${parts.join(' · ')}` : '';
+  }
+
+  function peerNote(id) {
+    const peer = peers.get(id);
+    const state = peer?.state ?? 'connecting';
+    const failedHelp = state === 'failed' ? ' Their network blocks a direct connection.' : '';
+    return `${PEER_TEXT[state] ?? state}${state === 'connected' ? qualityText(peer.quality) : ''}${failedHelp}`;
+  }
+
+  // Updates the notes in place, so a Remove button is never rebuilt under
+  // the owner's pointer.
+  async function refreshQuality() {
+    if (!peers.size) return;
+    await Promise.all([...peers.values()].map(measurePeer));
+    for (const [id] of peers) {
+      const note = ui.viewers.querySelector(`[data-viewer="${CSS.escape(id)}"] .computer-note`);
+      if (note) note.textContent = peerNote(id);
+    }
+  }
+  setInterval(() => {
+    refreshQuality().catch(() => {});
+  }, STATS_MS);
+
   function renderViewers() {
     const list = relay?.viewers ?? [];
     ui.viewers.replaceChildren(
@@ -528,12 +628,11 @@ export function createBroadcast({ notice, host, onLiveChange }) {
         const tone = state === 'connected' ? 'ok' : state === 'failed' ? 'danger' : 'busy';
         const remove = el('button', { type: 'button', class: 'button', text: 'Remove' });
         remove.addEventListener('click', () => send({ type: 'kick', viewer: viewer.id }));
-        const failedHelp = state === 'failed' ? ' Their network blocks a direct connection.' : '';
         return el('li', { class: 'computer', 'data-tone': tone, 'data-viewer': viewer.id }, [
           el('span', { class: 'computer-dot', 'aria-hidden': 'true' }),
           el('span', { class: 'computer-text' }, [
             el('span', { class: 'computer-name', text: viewer.name }),
-            el('span', { class: 'computer-note', text: `${PEER_TEXT[state] ?? state}${failedHelp}` }),
+            el('span', { class: 'computer-note', text: peerNote(viewer.id) }),
           ]),
           remove,
         ]);

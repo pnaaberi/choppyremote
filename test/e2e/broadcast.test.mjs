@@ -166,6 +166,13 @@ describe('Broadcast', () => {
       assert.equal(media.audioTracks, 1, 'the microphone arrives');
       assert.equal(media.muted, false, 'Watch with sound unmutes');
       await until(() => page.locator('#bc-viewers [data-tone="ok"]').filter({ hasText: `Friend in ${name}` }).count(), `owner sees ${name} watching`);
+      // VP9 first (far less bandwidth for a still chart), full resolution,
+      // and the owner sees what each viewer gets.
+      const note = await until(async () => {
+        const text = await page.locator('#bc-viewers li').filter({ hasText: `Friend in ${name}` }).locator('.computer-note').textContent();
+        return /Mbit\/s/.test(text) ? text : null;
+      }, `owner sees what ${name} gets`);
+      assert.match(note, /^Watching · VP9 · 1280×720 · (<0\.1|\d+\.\d) Mbit\/s$/);
       if (SHOTS) await watch.screenshot({ path: join(root, 'test-results', `broadcast-viewer-${name}.png`) });
     }
 
